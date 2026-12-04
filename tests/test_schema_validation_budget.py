@@ -97,6 +97,45 @@ def test_frozen_worker_command_uses_native_entry_flag(monkeypatch):
     assert schema_validation._worker_command() == [schema_validation.sys.executable, schema_validation.WORKER_FLAG]
 
 
+@pytest.mark.parametrize("value, expected_code, expected_output", [("valid", 0, b"valid"), (42, 1, b"")])
+def test_lightweight_worker_validates_without_loading_application(value, expected_code, expected_output):
+    import json
+    import os
+    import subprocess
+    import sys
+
+    # 禁止导入整个 application 包，确保新进程不再执行与参数校验无关的初始化。
+    script = """
+import runpy
+import sys
+
+class BlockApplication:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == 'lingshu_gate.application' or fullname.startswith('lingshu_gate.application.'):
+            raise ImportError('application package must not be loaded by the schema worker')
+        return None
+
+sys.meta_path.insert(0, BlockApplication())
+sys.argv = ['lingshu_gate.schema_validation_worker', '--worker']
+runpy.run_module('lingshu_gate.schema_validation_worker', run_name='__main__')
+"""
+    payload = {
+        "schema": {"properties": {"key": {"type": "string"}}},
+        "arguments": {"key": value, "private": "never-echo-this-secret"},
+    }
+    response = subprocess.run(
+        [sys.executable, "-c", script],
+        input=json.dumps(payload).encode(),
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=10,
+    )
+    assert response.stderr == b"", response.stderr.decode(errors="replace")
+    assert response.returncode == expected_code, response.stderr.decode(errors="replace")
+    assert response.stdout == expected_output
+
+
 def test_native_entry_worker_bypasses_service_settings_and_never_echoes_values():
     import json
     import os

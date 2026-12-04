@@ -59,7 +59,7 @@ def main() -> None:
     # A frozen executable is not a Python interpreter accepting -m. This
     # isolated worker must run before settings, logging or service bootstrap.
     if sys.argv[1:] == ["--gate-schema-validation-worker"]:
-        from lingshu_gate.application.schema_validation import _worker
+        from lingshu_gate.schema_validation_worker import _worker
 
         _worker()
         return

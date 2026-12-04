@@ -11,9 +11,8 @@ from urllib.parse import unquote
 
 from lingshu_gate.registry import ToolExecutionError
 from lingshu_gate.domain.tool_structure import checked_json_size
+from lingshu_gate.schema_validation_worker import MAX_ARGUMENT_BYTES, MAX_SCHEMA_BYTES
 
-MAX_ARGUMENT_BYTES = 1_048_576
-MAX_SCHEMA_BYTES = 131_072
 MAX_NODES = 8_192
 MAX_DEPTH = 32
 MAX_EXPANSION = 8_192
@@ -26,7 +25,7 @@ _workers = threading.BoundedSemaphore(4)
 def _worker_command() -> list[str]:
     if getattr(sys, "frozen", False):
         return [sys.executable, WORKER_FLAG]
-    return [sys.executable, "-m", __name__, "--worker"]
+    return [sys.executable, "-m", "lingshu_gate.schema_validation_worker", "--worker"]
 
 
 def _error(code: str) -> ToolExecutionError:
@@ -187,41 +186,3 @@ def validate_arguments(schema: dict[str, Any], arguments: dict[str, Any], *,
         if process is not None and process.stdout is not None:
             process.stdout.close()
         _workers.release()
-
-
-def _worker() -> None:
-    # No inherited Gate runtime, lease or credential object. The parent kills
-    # this process on cancellation/deadline, including regex CPU exhaustion.
-    if sys.platform == "linux":
-        try:
-            import resource
-            resource.setrlimit(resource.RLIMIT_CPU, (2, 3))
-            resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024, 512 * 1024 * 1024))
-        except ImportError:
-            pass  # Parent process termination supplies the portable wall-time bound.
-    from jsonschema import FormatChecker
-    from jsonschema.validators import validator_for
-    from referencing import Registry
-    from referencing.exceptions import NoSuchResource
-
-    def no_remote(uri: str) -> Any:
-        raise NoSuchResource(ref=uri)  # type: ignore[call-arg]
-
-    try:
-        raw = sys.stdin.buffer.read(MAX_ARGUMENT_BYTES + MAX_SCHEMA_BYTES + 64)
-        payload = json.loads(raw)
-        schema = payload["schema"]
-        cls = validator_for(schema, default=None) if "$schema" in schema else validator_for(schema)
-        if cls is None:
-            raise ValueError
-        cls.check_schema(schema)
-        cls(schema, format_checker=FormatChecker(), registry=Registry(retrieve=no_remote)).validate(payload["arguments"])  # type: ignore[call-arg]
-        sys.stdout.write("valid")
-    except Exception:  # noqa: BLE001 - never print untrusted schemas or parameters
-        raise SystemExit(1) from None
-
-
-if __name__ == "__main__":
-    if sys.argv[1:] != ["--worker"]:
-        raise SystemExit(2)
-    _worker()
