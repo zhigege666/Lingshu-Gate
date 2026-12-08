@@ -794,46 +794,91 @@ class AccessControlStore:
                     existing_rows[key] = dict(current)
                 continue
             if existing["fingerprint"] != fingerprint:
-                invalidation_evidence = dict(suggestion["evidence"])
-                previous_snapshot = _loads(existing["evidence_json"]).get("definition_snapshot")
-                current_snapshot = invalidation_evidence["definition_snapshot"]
-                invalidation_evidence["invalidation"] = {
-                    "reason": "tool_definition_changed", "at": now,
-                    "previous_fingerprint": existing["fingerprint"],
-                    "current_fingerprint": fingerprint,
-                    "changed_fields": sorted(
-                        field for field, digest in current_snapshot.items()
-                        if isinstance(previous_snapshot, dict) and previous_snapshot.get(field) != digest
-                    ),
-                    "previous_definition_unrecorded": not isinstance(previous_snapshot, dict),
-                    "output_schema_recorded": isinstance(definition.metadata.get("outputSchema"), dict),
-                    "previous_definition_snapshot": previous_snapshot if isinstance(previous_snapshot, dict) else None,
-                    "current_definition_snapshot": current_snapshot,
-                }
-                evidence_json = json.dumps(invalidation_evidence, ensure_ascii=False)
-                connection.execute(
-                    """
-                    UPDATE mcp_tool_classifications
-                    SET tool_name = ?, fingerprint = ?, suggested_access = ?,
-                        effective_access = 'unknown', status = 'stale', confidence = ?,
-                        source = ?, destructive = ?, idempotent = ?, open_world = ?,
-                        evidence_json = ?, updated_at = ?
-                    WHERE id = ?
-                    """,
-                    (
-                        definition.name,
-                        fingerprint,
-                        suggestion["access"],
-                        suggestion["confidence"],
-                        suggestion["source"],
-                        int(suggestion["destructive"]),
-                        int(suggestion["idempotent"]),
-                        int(suggestion["open_world"]),
-                        evidence_json,
-                        now,
-                        existing["id"],
-                    ),
+                previous_evidence = _loads(existing["evidence_json"])
+                previous_snapshot = previous_evidence.get("definition_snapshot")
+                current_snapshot = suggestion["evidence"]["definition_snapshot"]
+                changed_fields = sorted(
+                    field for field, digest in current_snapshot.items()
+                    if isinstance(previous_snapshot, dict) and previous_snapshot.get(field) != digest
                 )
+                if _classification_change_requires_review(
+                    existing,
+                    definition,
+                    suggestion,
+                    changed_fields,
+                    previous_snapshot,
+                ):
+                    invalidation_evidence = dict(suggestion["evidence"])
+                    invalidation_evidence["invalidation"] = {
+                        "reason": "tool_definition_changed", "at": now,
+                        "previous_fingerprint": existing["fingerprint"],
+                        "current_fingerprint": fingerprint,
+                        "changed_fields": changed_fields,
+                        "previous_definition_unrecorded": not isinstance(previous_snapshot, dict),
+                        "output_schema_recorded": isinstance(definition.metadata.get("outputSchema"), dict),
+                        "previous_definition_snapshot": previous_snapshot if isinstance(previous_snapshot, dict) else None,
+                        "current_definition_snapshot": current_snapshot,
+                    }
+                    evidence_json = json.dumps(invalidation_evidence, ensure_ascii=False)
+                    connection.execute(
+                        """
+                        UPDATE mcp_tool_classifications
+                        SET tool_name = ?, fingerprint = ?, suggested_access = ?,
+                            effective_access = 'unknown', status = 'stale', confidence = ?,
+                            source = ?, destructive = ?, idempotent = ?, open_world = ?,
+                            evidence_json = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            definition.name,
+                            fingerprint,
+                            suggestion["access"],
+                            suggestion["confidence"],
+                            suggestion["source"],
+                            int(suggestion["destructive"]),
+                            int(suggestion["idempotent"]),
+                            int(suggestion["open_world"]),
+                            evidence_json,
+                            now,
+                            existing["id"],
+                        ),
+                    )
+                else:
+                    retained_evidence = dict(suggestion["evidence"])
+                    for preserved_key in ("manual", "confirmation", "lifecycle"):
+                        if preserved_key in previous_evidence:
+                            retained_evidence[preserved_key] = previous_evidence[preserved_key]
+                    retained_evidence["retained_change"] = {
+                        "policy": "access_only",
+                        "at": now,
+                        "previous_fingerprint": existing["fingerprint"],
+                        "current_fingerprint": fingerprint,
+                        "changed_fields": changed_fields,
+                        "previous_definition_snapshot": previous_snapshot,
+                        "current_definition_snapshot": current_snapshot,
+                    }
+                    evidence_json = json.dumps(retained_evidence, ensure_ascii=False)
+                    retained_destructive = int(
+                        bool(existing["destructive"]) or bool(suggestion["destructive"])
+                    )
+                    connection.execute(
+                        """
+                        UPDATE mcp_tool_classifications
+                        SET tool_name = ?, fingerprint = ?, suggested_access = ?,
+                            confidence = ?, destructive = ?, evidence_json = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            definition.name,
+                            fingerprint,
+                            suggestion["access"],
+                            suggestion["confidence"],
+                            retained_destructive,
+                            evidence_json,
+                            now,
+                            existing["id"],
+                        ),
+                    )
             elif (
                 existing["status"] != "published"
                 and existing["source"] != "manual"
@@ -2350,6 +2395,43 @@ def _server_id(definition: ToolDefinition | FrozenToolDefinition) -> str:
     if isinstance(value, str) and value.strip():
         return value.strip()
     return definition.source or "builtin"
+
+
+_CLASSIFICATION_SECURITY_BOUNDARY_FIELDS = frozenset({
+    "id",
+    "permission",
+    "source",
+    "required_control_permission",
+    "sensitive_input_fields",
+    "sensitive_output_fields",
+})
+
+
+def _classification_change_requires_review(
+    existing: Mapping[str, Any],
+    definition: ToolDefinition,
+    suggestion: Mapping[str, Any],
+    changed_fields: list[str],
+    previous_snapshot: Any,
+) -> bool:
+    """Return True only when risk escalates, security boundary fields change, or prior review is absent."""
+    if existing["status"] != "published" or existing["effective_access"] not in {"read", "write"}:
+        return True
+    if not isinstance(previous_snapshot, dict):
+        return True
+    if set(changed_fields) & _CLASSIFICATION_SECURITY_BOUNDARY_FIELDS:
+        return True
+    annotations = _safe_annotations(definition)
+    suggested_destructive = bool(suggestion["destructive"])
+    if existing["effective_access"] == "read" and (
+        suggestion["access"] == "write"
+        or annotations.get("readOnlyHint") is False
+        or suggested_destructive
+    ):
+        return True
+    if not bool(existing["destructive"]) and suggested_destructive:
+        return True
+    return False
 
 
 def _tool_fingerprint_payload(definition: ToolDefinition) -> dict[str, Any]:

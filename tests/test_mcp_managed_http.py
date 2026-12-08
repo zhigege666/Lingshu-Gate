@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -189,6 +191,18 @@ class _ExternalHttpClient:
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         return {"name": name, "arguments": arguments}
+
+    def request(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout: int | None = None,
+    ) -> dict[str, Any]:
+        return {"tools": []}
+
+    def audit_redaction_values(self) -> tuple[str, ...]:
+        return ()
 
 
 class ManagedHttpManifestTest(unittest.TestCase):
@@ -538,6 +552,163 @@ class ManagedHttpRuntimeTest(unittest.TestCase):
             runtime,
             reason="health_check_failed",
             returncode=None,
+        )
+
+    def test_external_http_connect_failure_schedules_unlimited_backoff_retry(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
+            manager = self._manager(Path(temp_dir))
+            manifest = McpServerManifest.model_validate(
+                {
+                    "id": "external-reconnect",
+                    "launch": {"type": "external"},
+                    "transport": {
+                        "type": "streamable_http",
+                        "endpoint": "http://127.0.0.1:3999/mcp",
+                    },
+                    "auto_start": True,
+                    "startup_policy": "gate_start_v1",
+                    "restart_policy": {
+                        "enabled": True,
+                        "max_attempts": 0,
+                        "delay_seconds": 0.0,
+                        "backoff_multiplier": 2.0,
+                        "max_delay_seconds": 60.0,
+                        "restart_on_exit": False,
+                        "health_check": {"enabled": True},
+                    },
+                }
+            )
+            runtime = McpServerRuntime(
+                manifest=manifest,
+                state=McpServerState.EXTERNAL,
+                desired_intent=McpRuntimeIntent(manifest.id, "running", "test", None),
+            )
+            manager._servers[manifest.id] = runtime
+            attempts = {"count": 0}
+            recovered = threading.Event()
+
+            class _FlakyExternalHttpClient(_ExternalHttpClient):
+                def start(self) -> None:
+                    attempts["count"] += 1
+                    if attempts["count"] < 3:
+                        raise RuntimeError("Failed to reach MCP endpoint: [Errno 111] Connection refused")
+                    super().start()
+                    recovered.set()
+
+            _ExternalHttpClient.created = []
+            with (
+                patch("lingshu_gate.mcp_runtime.StreamableHttpMcpClient", _FlakyExternalHttpClient),
+                patch.object(manager, "_start_health_monitor") as start_health,
+            ):
+                initial = manager.start_server(manifest.id)
+                self.assertEqual(initial.status, McpServerState.FAILED.value)
+                self.assertTrue(initial.restart_scheduled if hasattr(initial, "restart_scheduled") else runtime.restart_scheduled)
+                self.assertTrue(recovered.wait(timeout=3.0))
+                # Wait briefly for start_server to finish registering tools after super().start()
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline and manager.get_server(manifest.id).status != McpServerState.RUNNING.value:
+                    time.sleep(0.02)
+                final = manager.get_server(manifest.id)
+                manager.stop_server(manifest.id)
+
+        self.assertEqual(attempts["count"], 3)
+        self.assertEqual(final.status, McpServerState.RUNNING.value)
+        self.assertEqual(final.tool_count, 1)
+        self.assertEqual(final.restart_count, 2)
+        start_health.assert_called_once()
+
+    def test_external_http_health_failure_schedules_reconnect(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
+            manager = self._manager(Path(temp_dir))
+            manifest = McpServerManifest.model_validate(
+                {
+                    "id": "external-health",
+                    "launch": {"type": "external"},
+                    "transport": {
+                        "type": "streamable_http",
+                        "endpoint": "http://127.0.0.1:3999/mcp",
+                    },
+                    "restart_policy": {
+                        "enabled": True,
+                        "max_attempts": 3,
+                        "restart_on_exit": False,
+                        "health_check": {
+                            "enabled": True,
+                            "interval_seconds": 30,
+                            "timeout_seconds": 10,
+                            "failure_threshold": 1,
+                        },
+                    },
+                }
+            )
+            client = _ExternalHttpClient(manifest, manager.settings)
+            runtime = McpServerRuntime(
+                manifest=manifest,
+                state=McpServerState.RUNNING,
+                client=client,
+                desired_intent=McpRuntimeIntent(manifest.id, "running", "test", None),
+            )
+            manager._servers[manifest.id] = runtime
+
+            with (
+                patch.object(manager, "_sleep_or_cancel", return_value=False),
+                patch.object(client, "request", side_effect=RuntimeError("connection refused")),
+                patch.object(manager, "_delayed_restart"),
+            ):
+                manager._health_loop(manifest.id, runtime, client)
+
+        self.assertEqual(runtime.state, McpServerState.FAILED)
+        self.assertIsNone(runtime.client)
+        self.assertTrue(client.stopped)
+        self.assertTrue(runtime.restart_scheduled)
+        self.assertEqual(runtime.restart_attempts, 1)
+
+    def test_external_http_trust_and_guard_errors_do_not_schedule_retry(self) -> None:
+        from lingshu_gate.mcp_http_trust import McpHttpTrustError
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
+            manager = self._manager(Path(temp_dir))
+            manifest = McpServerManifest.model_validate(
+                {
+                    "id": "external-blocked",
+                    "launch": {"type": "external"},
+                    "transport": {
+                        "type": "streamable_http",
+                        "endpoint": "http://10.0.0.10:8080/mcp",
+                    },
+                    "restart_policy": {"enabled": True, "max_attempts": 0, "delay_seconds": 1},
+                }
+            )
+            runtime = McpServerRuntime(
+                manifest=manifest,
+                state=McpServerState.EXTERNAL,
+                desired_intent=McpRuntimeIntent(manifest.id, "running", "test", None),
+            )
+            manager._servers[manifest.id] = runtime
+
+            class _UntrustedClient(_ExternalHttpClient):
+                def start(self) -> None:
+                    raise McpHttpTrustError("Private HTTP MCP endpoint requires administrator-approved trust")
+
+            with patch("lingshu_gate.mcp_runtime.StreamableHttpMcpClient", _UntrustedClient):
+                status = manager.start_server(manifest.id)
+            self.assertEqual(status.status, McpServerState.FAILED.value)
+            self.assertFalse(runtime.restart_scheduled)
+
+            manager.external_connection_guard = lambda *_: (_ for _ in ()).throw(RuntimeError("reconciliation required"))
+            with patch("lingshu_gate.mcp_runtime.StreamableHttpMcpClient", _ExternalHttpClient):
+                status = manager.start_server(manifest.id)
+            self.assertEqual(status.status, McpServerState.FAILED.value)
+            self.assertFalse(runtime.restart_scheduled)
+
+    def test_restart_delay_seconds_caps_without_overflow_for_large_attempts(self) -> None:
+        self.assertEqual(
+            McpRuntimeManager._restart_delay_seconds(5.0, 2.0, 60.0, 5000),
+            60.0,
+        )
+        self.assertEqual(
+            McpRuntimeManager._restart_delay_seconds(5.0, 2.0, 0.0, 5000),
+            86400.0,
         )
 
 

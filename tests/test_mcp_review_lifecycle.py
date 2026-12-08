@@ -1,5 +1,6 @@
 """重启、升级和真实移除使用真实 Registry、分类存储与审核快照验证。"""
 from copy import deepcopy
+import json
 from unittest.mock import patch
 
 import pytest
@@ -90,9 +91,26 @@ def test_upgrade_only_new_tool_needs_review(lifecycle, synchronize_during_outage
     ("description", "A changed capability"),
     ("inputSchema", {"type": "object", "required": ["new_key"], "properties": {"new_key": {"type": "string"}}}),
     ("outputSchema", {"type": "object"}),
-    ("annotations", {"readOnlyHint": False}),
 ])
-def test_changed_definition_still_requires_review(lifecycle, field, value):
+def test_non_escalating_definition_changes_preserve_published_review(lifecycle, field, value):
+    manager, runtime, catalog, descriptor = lifecycle
+    before = classification(catalog)
+    manager.stop_server("demo")
+    catalog.synchronize()
+    runtime.tools = [{**deepcopy(descriptor), field: value}]
+    manager._register_mcp_tools(runtime)
+    catalog.synchronize()
+    current = classification(catalog)
+    assert current["status"] == "published" and current["effective_access"] == before["effective_access"]
+    assert current["fingerprint"] != before["fingerprint"]
+    assert json.loads(current["evidence_json"])["retained_change"]["policy"] == "access_only"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("annotations", {"readOnlyHint": False}),
+    ("annotations", {"readOnlyHint": True, "destructiveHint": True}),
+])
+def test_risk_escalation_definition_changes_still_require_review(lifecycle, field, value):
     manager, runtime, catalog, descriptor = lifecycle
     before = classification(catalog)
     manager.stop_server("demo")

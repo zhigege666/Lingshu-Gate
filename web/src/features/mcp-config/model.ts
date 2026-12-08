@@ -302,6 +302,7 @@ export function precheckManifest(
   if (launchType === "managed_container" && transportType && transportType !== "stdio") errors.push(copy("containerTransportUnsupported"))
   const restartSupported = launchType === "managed_process" && ["stdio", "streamable_http"].includes(transportType)
     || launchType === "managed_container" && transportType === "stdio"
+    || launchType === "external" && transportType === "streamable_http"
   const policy = getRecord(manifest.restart_policy)
   if (!restartSupported && policy.enabled === true) errors.push(copy("restartUnsupported"))
   if (!restartSupported && getRecord(policy.health_check).enabled === true) errors.push(copy("healthRestartUnsupported"))

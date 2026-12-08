@@ -339,16 +339,25 @@ def _check_restart_policy(manifest: McpServerManifest, checks: list[dict[str, An
     ) or (
         manifest.launch.type == "managed_container"
         and manifest.transport.type == "stdio"
+    ) or (
+        manifest.launch.type == "external"
+        and manifest.transport.type == "streamable_http"
     )
     if not restart_supported:
-        checks.append(_check("restart_policy", "warning", "restart policy only applies to managed_process + stdio/streamable_http or managed_container + stdio", metadata))
+        checks.append(_check("restart_policy", "warning", "restart policy only applies to managed_process + stdio/streamable_http, managed_container + stdio, or external + streamable_http", metadata))
         return
+    is_external = manifest.launch.type == "external"
     if policy.max_attempts <= 0:
-        checks.append(_check("restart_policy.max_attempts", "warning", "restart policy is enabled but max_attempts is 0", metadata))
+        checks.append(_check("restart_policy.max_attempts", "info", "unlimited backoff retries enabled (max_attempts=0); Gate keeps retrying until connected or stopped", metadata))
     elif policy.delay_seconds <= 0:
-        checks.append(_check("restart_policy.delay_seconds", "warning", "restart delay is 0; repeated failures may restart too aggressively", metadata))
+        checks.append(_check("restart_policy.delay_seconds", "warning", "restart delay is 0; repeated failures may retry too aggressively", metadata))
     else:
-        checks.append(_check("restart_policy", "ok", f"restart policy enabled: max_attempts={policy.max_attempts}, delay_seconds={policy.delay_seconds}", metadata))
+        detail = (
+            f"external reconnect policy enabled (does not manage remote process): max_attempts={policy.max_attempts}, delay_seconds={policy.delay_seconds}"
+            if is_external
+            else f"restart policy enabled: max_attempts={policy.max_attempts}, delay_seconds={policy.delay_seconds}"
+        )
+        checks.append(_check("restart_policy", "ok", detail, metadata))
     if policy.reset_after_seconds == 0:
         checks.append(_check("restart_policy.reset_after_seconds", "info", "restart attempts will not reset automatically", metadata))
     elif policy.reset_after_seconds < 60:

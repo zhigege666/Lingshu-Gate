@@ -45,7 +45,7 @@ def gate(tmp_path, monkeypatch):
     client = TestClient(app)
     client.cookies.set(auth.cookie_name, cookie)
     calls = []
-    mode = {"failure": None, "wait": None, "discover_count": 0, "schema": {"type": "object"}}
+    mode = {"failure": None, "wait": None, "discover_count": 0, "schema": {"type": "object"}, "annotations": {"readOnlyHint": True}}
 
     class FakeHttp(StreamableHttpMcpClient):
         def start(self):
@@ -65,7 +65,7 @@ def gate(tmp_path, monkeypatch):
                 assert release.wait(3), "Synthetic peer release timed out"
             self._check_operation()
             return [{"name": "synthetic_read", "description": "Synthetic only",
-                     "inputSchema": mode["schema"], "annotations": {"readOnlyHint": True}}]
+                     "inputSchema": mode["schema"], "annotations": mode["annotations"]}]
 
         def stop(self):
             calls.append(("disconnect", self.manifest.id))
@@ -791,7 +791,7 @@ def test_additive_migration_can_be_reopened_without_losing_existing_auth_and_pla
 
 
 @pytest.mark.parametrize("refresh", [False, True])
-def test_initial_discovery_quarantines_changed_published_schema_without_a_second_list(gate, refresh):
+def test_initial_discovery_preserves_schema_evolution_and_quarantines_risk_escalation(gate, refresh):
     service = gate["service"]
     plan = planned(gate, connect=True, refresh_tools=refresh)
     result = wait(gate, service.apply(apply_arguments(plan), gate["context"])["operation_id"])
@@ -807,12 +807,22 @@ def test_initial_discovery_quarantines_changed_published_schema_without_a_second
     updated = service.plan({"mode": "update", "manifest": edited, "expected_config_digest": result["config_digest"],
                             "connect": True, "refresh_tools": refresh}, gate["context"])
     after = wait(gate, service.apply(apply_arguments(updated, "synthetic-schema-update"), gate["context"])["operation_id"])
-    classification = service.access.list_classifications(server_id=plan["server_id"])[0]
+    retained = service.access.list_classifications(server_id=plan["server_id"])[0]
     assert after["status"] == "success" and after["counts"]["changed"] == 1
     assert after["tool_snapshot_digest"] != result["tool_snapshot_digest"]
     assert sum(action == "discover" for action, _ in gate["calls"]) == 2
-    assert classification["status"] == "stale" and classification["effective_access"] == "unknown"
+    assert retained["status"] == "published" and retained["effective_access"] == "read"
     assert after["effective_permissions_expanded"] is False
+
+    gate["mode"]["annotations"] = {"readOnlyHint": False, "destructiveHint": True}
+    escalated_manifest = {**manifest(), "name": "Synthetic risk escalation target"}
+    updated2 = service.plan({"mode": "update", "manifest": escalated_manifest, "expected_config_digest": after["config_digest"],
+                             "connect": True, "refresh_tools": refresh}, gate["context"])
+    after2 = wait(gate, service.apply(apply_arguments(updated2, "synthetic-risk-escalation"), gate["context"])["operation_id"])
+    classification = service.access.list_classifications(server_id=plan["server_id"])[0]
+    assert after2["status"] == "success" and after2["counts"]["changed"] == 1
+    assert classification["status"] == "stale" and classification["effective_access"] == "unknown"
+    assert after2["effective_permissions_expanded"] is False
 
 
 def test_expired_consumed_plan_follows_existing_operation_retention(gate):

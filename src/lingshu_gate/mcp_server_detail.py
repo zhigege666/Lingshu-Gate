@@ -189,7 +189,7 @@ def _recovery_summary(status: dict[str, Any], manifest: dict[str, Any], history:
         "skipped_exit_code_restarts": counts.get("gate.mcp.restart_skipped_exit_code", 0),
         "health_failures": counts.get("gate.mcp.health_check_failed", 0) + counts.get("gate.mcp.health_check_threshold_exceeded", 0),
         "health_recoveries": counts.get("gate.mcp.health_check_recovered", 0),
-        "attempts_remaining": max(max_attempts - attempts, 0),
+        "attempts_remaining": None if max_attempts == 0 else max(max_attempts - attempts, 0),
         "active_restart_scheduled": bool(status.get("next_restart_at")),
         "latest_event_type": latest.get("event_type"),
         "latest_event_label": RECOVERY_EVENT_LABELS.get(str(latest.get("event_type") or ""), latest.get("event_type")),

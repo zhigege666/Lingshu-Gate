@@ -2,7 +2,7 @@
 
 自托管 MCP 网关：连接工具，限定谁可以调用，并记录调用结果。
 
-[English](README.md) · [下载 0.5.11](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.11) · [开始使用](docs/zh-CN/getting-started.md) · [文档](docs/zh-CN/README.md) · [安全](SECURITY.zh-CN.md)
+[English](README.md) · [下载 0.5.12](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.12) · [开始使用](docs/zh-CN/getting-started.md) · [文档](docs/zh-CN/README.md) · [安全](SECURITY.zh-CN.md)
 
 <img src="docs/images/console/zh-CN/v0.5.0-discovery.png" alt="Lingshu Gate 0.5.0：每条授权的固定工具、逻辑组和有界文本预览" width="1200">
 
@@ -30,7 +30,7 @@
 
 ### 已发布 Docker 本机试用
 
-校验并解压 `lingshu-gate-v0.5.11-docker-compose.tar.gz`，进入该目录后执行：
+校验并解压 `lingshu-gate-v0.5.12-docker-compose.tar.gz`，进入该目录后执行：
 
 ```bash
 cp .env.quickstart.example .env.quickstart
@@ -64,6 +64,14 @@ uv run lingshu-gate
 [内置 demo 流程](docs/zh-CN/first-call.md)不需要外部服务账号或桌面 MCP 客户端。启动独立内存 demo，在 Gate 中接入，审核并发布三个工具，创建独立只读调用者，再使用实际返回的引用和修订完成 `tools/list → gate_catalog_search → gate_tool_describe → gate_tool_invoke`。
 
 核对成功审计、写入拒绝且计数不变、错误修订拒绝、demo 停止/恢复和调用者撤销。Gate 启动、工具发现、分类确认、发布分别进行；访问仍须同时满足资源权限和 token scope。
+
+## 0.5.12 — 外部 HTTP 自动重连与工具分类按访问级别保活
+
+- 为外部 `streamable_http` MCP 服务开放 `restart_policy` 与 `restart_policy.health_check`，支持连接失败指数退避自动重连（`max_attempts: 0` 支持持续重试）及周期性 `tools/list` 探活，且不启停外部进程；私网信任撤销或待对账等不可重试错误不触发重试。
+- 对已发布工具分类默认启用 `access_only` 保活策略：常规 `description`、`input_schema` 或 `output_schema` 演进在未升级风险时自动刷新指纹并保留 `published` 状态与授权；工具移除/重现、安全边界字段变动或风险升级仍严格打回 `stale` 复审。
+- 隔离 Schema 校验子进程入口以避开冷启动初始化超时。
+
+参见[配置说明](docs/zh-CN/configuration.md)、[更新记录](CHANGELOG.zh-CN.md)和[双语发行说明](packaging/release-notes.md)。
 
 ## 0.5.11 — Cloudflare Tunnel 与原生包自动更新
 

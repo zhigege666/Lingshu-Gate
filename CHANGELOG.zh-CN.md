@@ -1,5 +1,13 @@
 # 更新记录
 
+## 0.5.12
+
+- 为外部 `streamable_http` MCP 服务开放 `restart_policy` 与 `restart_policy.health_check`，支持断线或启动竞争失败后按指数退避自动重连（`max_attempts: 0` 表示持续退避重试）及周期性 `tools/list` 探活，且不启停外部进程；私网信任异常（`McpHttpTrustError`）、凭据绑定错误及配置对账拦截等不可重试错误不触发重试，大次数退避延迟计算避免浮点溢出。
+- 同步放开控制台配置表单及前后端校验中的外部 HTTP 自动重连与探活设置，隔离受管进程专有退出码字段。
+- 为已发布的工具读写分类默认启用 `access_only` 保活策略：常规 `description`、`input_schema` 或 `output_schema` 变更且未升级风险时，保留 `published` 状态、审核人与审核时间戳，自动刷新指纹并写入 `retained_change` 审计记录；工具移除/重现、权限/敏感字段等安全边界变化或风险升级（只读转读写或非破坏性升级为破坏性）仍严格打回 `stale` 并阻断调用。
+- 独立 Schema 校验子进程入口，避免初始化超时。
+- 相对 0.5.11 不新增运行依赖或数据库迁移。
+
 ## 0.5.11
 
 - 在两份 Compose 配置中增加可选的 Cloudflare Tunnel cloudflared Sidecar profile。隧道 Token 从宿主机文件只读挂载，Gate Core 不接触 Docker Socket 或隧道密钥。新增 Compose 与 Unraid 配置及安全说明。

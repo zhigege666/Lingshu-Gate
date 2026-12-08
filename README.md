@@ -2,7 +2,7 @@
 
 A self-hosted MCP gateway that connects tools, limits who can call them, and records what happened.
 
-[简体中文](README.zh-CN.md) · [Download 0.5.11](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.11) · [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Security](SECURITY.md)
+[简体中文](README.zh-CN.md) · [Download 0.5.12](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.12) · [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Security](SECURITY.md)
 
 <img src="docs/images/console/en-US/v0.5.0-discovery.png" alt="Lingshu Gate 0.5.0: per-authorization pinned tools, logical groups and bounded text previews" width="1200">
 
@@ -30,7 +30,7 @@ Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/). Read `data/initial-admin-
 
 ### Released Docker trial
 
-Verify and extract `lingshu-gate-v0.5.11-docker-compose.tar.gz`, enter that directory and run:
+Verify and extract `lingshu-gate-v0.5.12-docker-compose.tar.gz`, enter that directory and run:
 
 ```bash
 cp .env.quickstart.example .env.quickstart
@@ -64,6 +64,14 @@ For a source Docker build, run `mkdir -p runtime/workspace` and `docker compose 
 The [included demo walkthrough](docs/first-call.md) needs no external service account or desktop MCP client. Start the independent in-memory demo, connect it in Gate, review and publish three tools, then create a separate read-only caller. Follow `tools/list → gate_catalog_search → gate_tool_describe → gate_tool_invoke` using the returned tool reference and revision.
 
 Check the successful audit, deny a write with an unchanged counter, reject an invalid revision, stop/restart the demo and revoke the caller. Gate startup, tool discovery, classification confirmation and publication are separate steps; access still requires both resource grants and token scope.
+
+## 0.5.12 — External HTTP auto-reconnect and access-only classification retention
+
+- Support `restart_policy` and `restart_policy.health_check` for external `streamable_http` MCP servers, with exponential backoff reconnection (`max_attempts: 0` for unlimited retries) and periodic `tools/list` probing without managing the remote process. Non-retryable trust or reconciliation errors never auto-retry.
+- Apply the `access_only` preservation policy for published tool classifications so routine `description`, `input_schema`, or `output_schema` updates refresh fingerprints and retain published authorization while risk escalation, security-boundary changes, and tool removal/reappearance still require re-review.
+- Isolate schema validation worker startup from application bootstrap overhead to avoid cold-start timeouts.
+
+See [configuration](docs/configuration.md), the [changelog](CHANGELOG.md) and the [bilingual release notes](packaging/release-notes.md).
 
 ## 0.5.11 — Cloudflare Tunnel and verified native updates
 

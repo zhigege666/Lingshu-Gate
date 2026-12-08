@@ -147,7 +147,11 @@ HTTP 自动协商保留已有精确“不支持发现”JSON-RPC 错误识别，
 
 外部 HTTP 连接在工具调用中发现 MCP 会话过期时，会自动重新握手并发现工具一次，无需新增 Manifest 开关。共享会话的恢复由服务锁串行处理。只有访问分类已发布为 `read`，且重新发现后的工具定义未变化，Gate 才自动重试中断的调用一次；下游只读提示不能单独授权重放。写调用或未发布分类的调用会在重连后返回结构化错误 `mcp_session_reconnected_not_replayed`，再次调用前应检查原操作结果。工具定义变化返回 `mcp_tool_changed_after_reconnect`，需要按实际变化重新审核分类。
 
-重连失败，或一次只读重试中再次发生会话过期时，共享运行时标记为 `failed`/`unhealthy`，并返回 `mcp_session_reconnect_failed`；检查下游服务后手动重连。本能力由请求触发，不进行后台循环重试或定时探活，也不重启外部进程。用户独立会话始终使用各自的凭据绑定，不替换共享会话或修改共享健康状态。外部服务仍不支持现有的 `restart_policy`。
+重连失败，或一次只读重试中再次发生会话过期时，共享运行时标记为 `failed`/`unhealthy`，并返回 `mcp_session_reconnect_failed`；检查下游服务后手动重连。用户独立会话始终使用各自的凭据绑定，不替换共享会话或修改共享健康状态。
+
+外部 Streamable HTTP 服务同样支持配置 `restart_policy`（以及 `restart_policy.health_check`）用于自动断线重连和周期性 `tools/list` 探活；`max_attempts: 0` 表示不设最大次数上限、持续按指数退避自动重连。该策略仅维护 Gate 到外部端点的会话连接，不会启动或停止远端进程；私网信任未授权、已撤销或配置操作待对账等不可重试错误也不会触发自动重连。
+
+对于已发布的工具读写分类，Gate 默认采用 `access_only` 保活策略：当下游工具仅发生常规 `description`、`input_schema` 或 `output_schema` 演进且未引发风险升级时，自动保留原 `published` 分类与审核人/时间戳并刷新指纹，不再反复打回 `stale`；一旦工具被移除或重现、权限/敏感字段等安全边界变化，或风险等级从只读/非破坏性升级为读写/破坏性操作，仍立即标记为 `stale` 并阻断调用直至重新审核发布。
 
 ### 受管本机 stdio
 

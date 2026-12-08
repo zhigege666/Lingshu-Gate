@@ -394,20 +394,27 @@ def test_legacy_instance_ids_save_search_resolve_and_dispatch_without_renaming(g
     assert result.ok and peer.calls == [("inspect", {})]
 
 
-def test_output_only_contract_change_requires_review_and_is_never_auto_published(gate, routing):
+def test_output_only_contract_change_preserves_review_and_risk_escalation_requires_review(gate, routing):
     service, group, _ = routing
     selected = selection(service, group, gate["principal"])
     before = gate["registry"].get_definition("mcp.instance-0.inspect")
     original_review = gate["database"].query_one("SELECT reviewed_at FROM mcp_tool_classifications WHERE tool_id=?", (before.id,))[0]
-    changed = before.model_copy(update={"metadata": {**before.metadata, "outputSchema": {"type": "object"}}})
-    gate["registry"].update_definition(changed)
-    gate["access"].synchronize_tools([changed])
-    row = gate["database"].query_one("SELECT status,effective_access,reviewed_at FROM mcp_tool_classifications WHERE tool_id=?", (changed.id,))
+    output_only = before.model_copy(update={"metadata": {**before.metadata, "outputSchema": {"type": "object"}}})
+    gate["registry"].update_definition(output_only)
+    gate["access"].synchronize_tools([output_only])
+    retained = gate["database"].query_one("SELECT status,effective_access,reviewed_at FROM mcp_tool_classifications WHERE tool_id=?", (output_only.id,))
+    assert retained["status"] == "published" and retained["effective_access"] == "read"
+    assert retained["reviewed_at"] == original_review
+
+    escalated = output_only.model_copy(update={"metadata": {**output_only.metadata, "annotations": {"readOnlyHint": False, "destructiveHint": True}}})
+    gate["registry"].update_definition(escalated)
+    gate["access"].synchronize_tools([escalated])
+    row = gate["database"].query_one("SELECT status,effective_access,reviewed_at FROM mcp_tool_classifications WHERE tool_id=?", (escalated.id,))
     assert row["status"] == "stale" and row["effective_access"] == "unknown"
     assert row["reviewed_at"] == original_review  # Retain history, never current authority.
     gate["access"].publish_classifications(server_id="instance-0", reviewer_id=gate["principal"].id)
-    assert gate["database"].query_one("SELECT status FROM mcp_tool_classifications WHERE tool_id=?", (changed.id,))[0] == "stale"
-    assert before.input_schema == changed.input_schema
+    assert gate["database"].query_one("SELECT status FROM mcp_tool_classifications WHERE tool_id=?", (escalated.id,))[0] == "stale"
+    assert before.input_schema == escalated.input_schema
     with pytest.raises(McpGroupError):
         service.resolve(gate["principal"], **selected.model_dump())
     page = service.search(gate["principal"], group_id=group["id"])

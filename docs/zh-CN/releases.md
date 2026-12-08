@@ -4,7 +4,7 @@
 
 Lingshu Gate 发行自动化会生成可直接运行的原生包、Docker Compose 部署包，以及只在 Tag 发行提供的 Core 离线镜像。每个已发布资产都由 `SHA256SUMS` 和仓库 Build Provenance Attestation 覆盖。
 
-当前源码版本为 `0.5.11`。本版为 Compose 部署增加可选的 Cloudflare Tunnel Sidecar，并在控制台增加经过认证的 GitHub Release 检查。更新检查可单独选择固定版本的 HTTP/HTTPS 代理配置，不改变 Gate 其他网络流量。运行时、Python 元数据、CLI 和归档名称统一使用 `src/lingshu_gate/_version.py`。参见[双语发行说明](../../packaging/release-notes.md)、[Cloudflare Tunnel](cloudflare-tunnel.md)和[版本更新检查](release-updates.md)。 原生包还支持通过宿主 GitHub CLI 校验并在启动时应用更新。
+当前源码版本为 `0.5.12`。本版为外部 Streamable HTTP MCP 服务增加自动重连与 `tools/list` 探活支持，默认启用工具分类 `access_only` 保活策略，并独立了 Schema 校验子进程启动入口。运行时、Python 元数据、CLI 和归档名称统一使用 `src/lingshu_gate/_version.py`。参见[双语发行说明](../../packaging/release-notes.md)、[配置说明](configuration.md)和[版本更新检查](release-updates.md)。
 
 升级会执行 `0025_gate_release_updates` 及此前尚未应用的迁移，包括 `0024_business_credentials`；从 0.5.0 之前升级时，还包括 `0022_tool_preferences` 和 `0023_tool_argument_policy`。应一致备份数据库、配置和全部凭据密钥。业务账号密文保存在 Gate 数据库中，对应密钥为 `<data-dir>/business-credentials/credential.key`，开始使用业务凭据后必须纳入备份。远端浏览器密码库有独立的密钥与生命周期。0.5.0 之前的二进制不执行参数策略，0.5.2 之前的二进制不执行受管浏览器限制。专用实例要求、目标兼容性检查和独立清理操作见[业务凭据指南](business-credentials.md)。
 

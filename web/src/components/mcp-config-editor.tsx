@@ -76,7 +76,7 @@ const FORM_COPY = {
     advancedMode: "高级模式",
     endpoint: "MCP 地址",
     endpointDesc: "streamable_http 地址，例如 http://127.0.0.1:3120/mcp。",
-    externalManagedHint: "该服务由外部进程管理，Lingshu Gate 只负责连接或断开，不负责启动、停止或自动重启。",
+    externalManagedHint: "该服务由外部进程管理，Lingshu Gate 只负责连接、断开及可选自动重连/探活，不负责启动或停止外部进程。",
     command: "启动命令",
     commandDesc: "managed_process 要执行的已安装可执行文件或绝对路径。",
     cwd: "工作目录",
@@ -90,7 +90,9 @@ const FORM_COPY = {
     legacyStartup: "旧策略：恢复上次状态；修改开关后切换为自动启动策略。",
     legacyStartupState: "旧策略 · 恢复上次状态",
     restartPolicy: "崩溃重启策略",
+    reconnectPolicy: "自动重连策略",
     maxAttempts: "最大尝试次数",
+    maxAttemptsUnlimitedHint: "0 表示不限次数持续退避重试。",
     delaySeconds: "初始延迟",
     backoff: "退避倍数",
     maxDelay: "最大延迟",
@@ -164,7 +166,7 @@ const FORM_COPY = {
     advancedMode: "Advanced Mode",
     endpoint: "MCP Endpoint",
     endpointDesc: "Streamable HTTP endpoint, for example http://127.0.0.1:3120/mcp.",
-    externalManagedHint: "This service is externally managed. Lingshu Gate only connects or disconnects and does not start, stop, or restart the process.",
+    externalManagedHint: "This service is externally managed. Lingshu Gate handles connection, disconnection, and optional auto-reconnect/health checks, and never starts or stops the remote process.",
     command: "Command",
     commandDesc: "Installed executable or absolute path used by managed_process.",
     cwd: "Working Directory",
@@ -178,7 +180,9 @@ const FORM_COPY = {
     legacyStartup: "Legacy policy: restore the last state. Edit the switch to adopt the startup policy.",
     legacyStartupState: "Legacy policy · Restore last state",
     restartPolicy: "Restart Policy",
+    reconnectPolicy: "Reconnect Policy",
     maxAttempts: "Max Attempts",
+    maxAttemptsUnlimitedHint: "0 means keep retrying indefinitely with backoff.",
     delaySeconds: "Initial Delay",
     backoff: "Backoff Multiplier",
     maxDelay: "Max Delay",
@@ -713,17 +717,11 @@ export function McpConfigEditor({ locale, selectedConfigId, savedConfigDigest, v
             <div className="manifest-section-content">{mapField(["transport", "headers"], zh ? "HTTP 请求头" : "HTTP headers", transport.headers, true)}<p className="text-xs text-muted-foreground">{zh ? "Content-Type、Accept 与 MCP 协议头由 Gate 生成，无需手动填写。" : "Gate generates Content-Type, Accept and MCP protocol headers; do not enter them manually."}</p></div>
           </details>
         </>}
-        {mode === "external_http" && [
-          { path: ["restart_policy", "enabled"], value: policy.enabled, label: c("restartPolicy"), reason: c("restartUnsupported") },
-          { path: ["restart_policy", "health_check", "enabled"], value: health.enabled, label: c("healthCheck"), reason: c("healthRestartUnsupported") },
-        ].filter(item => item.value === true).map(item => <Field key={item.path.join(".")} id={fieldId(`/${item.path.join("/")}`)} label={item.label} error={item.reason}>
-          <Button type="button" data-manifest-path={`/${item.path.join("/")}`} disabled={locked} variant="outline" onClick={() => set(item.path, false)}>{zh ? "明确关闭不支持的配置" : "Turn off the unsupported setting"}</Button>
-        </Field>)}
-        {managed && <>
+        {(managed || mode === "external_http") && <>
           <details className="manifest-section" open={Boolean(policy.enabled) || undefined}>
-            <summary>{c("restartPolicy")}</summary>
+            <summary>{mode === "external_http" ? c("reconnectPolicy") : c("restartPolicy")}</summary>
             <div className="manifest-section-content">
-              {toggle(["restart_policy", "enabled"], zh ? "启用自动重启" : "Enable automatic restart", policy.enabled, false)}
+              {toggle(["restart_policy", "enabled"], mode === "external_http" ? (zh ? "启用自动重连" : "Enable automatic reconnect") : (zh ? "启用自动重启" : "Enable automatic restart"), policy.enabled, false)}
               <div className="manifest-form-pair">
                 {numberField(["restart_policy", "max_attempts"], c("maxAttempts"), policy.max_attempts, 0, 3)}
                 {numberField(["restart_policy", "delay_seconds"], `${c("delaySeconds")} (s)`, policy.delay_seconds, 0, 5, 0.1)}
@@ -731,8 +729,11 @@ export function McpConfigEditor({ locale, selectedConfigId, savedConfigDigest, v
                 {numberField(["restart_policy", "max_delay_seconds"], `${c("maxDelay")} (s)`, policy.max_delay_seconds, 0, 60, 0.1)}
                 {numberField(["restart_policy", "reset_after_seconds"], `${c("resetAfterSeconds")} (s)`, policy.reset_after_seconds, 0, 300, 0.1)}
               </div>
-              {toggle(["restart_policy", "restart_on_exit"], c("restartOnExit"), policy.restart_on_exit, true, c("restartOnExitDesc"))}
-              <div className="manifest-form-pair">{arrayField(["restart_policy", "exit_code_allowlist"], c("exitAllowlist"), policy.exit_code_allowlist, true)}{arrayField(["restart_policy", "exit_code_blocklist"], c("exitBlocklist"), policy.exit_code_blocklist, true)}</div>
+              <p className="text-xs text-muted-foreground">{c("maxAttemptsUnlimitedHint")}</p>
+              {managed && <>
+                {toggle(["restart_policy", "restart_on_exit"], c("restartOnExit"), policy.restart_on_exit, true, c("restartOnExitDesc"))}
+                <div className="manifest-form-pair">{arrayField(["restart_policy", "exit_code_allowlist"], c("exitAllowlist"), policy.exit_code_allowlist, true)}{arrayField(["restart_policy", "exit_code_blocklist"], c("exitBlocklist"), policy.exit_code_blocklist, true)}</div>
+              </>}
               {toggle(["restart_policy", "health_check", "enabled"], c("healthCheck"), health.enabled, false, c("healthCheckDesc"))}
               <div className="manifest-form-pair">
                 {numberField(["restart_policy", "health_check", "interval_seconds"], `${c("intervalSeconds")} (s)`, health.interval_seconds, 1, 30, 0.1)}

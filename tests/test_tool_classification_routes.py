@@ -103,12 +103,22 @@ class ToolClassificationStoreTest(unittest.TestCase):
         for _ in range(3):
             self.store.synchronize_tools([definition.model_copy(deep=True)])
             self.assertEqual(self.store.list_classifications()[0], published)
-        changed = definition.model_copy(update={"description": "Changed tool behavior"})
-        self.store.synchronize_tools([changed])
+        doc_updated = definition.model_copy(update={"description": "Updated help wording"})
+        self.store.synchronize_tools([doc_updated])
+        retained = self.store.list_classifications()[0]
+        self.assertEqual(retained["status"], "published")
+        self.assertEqual(retained["effective_access"], "read")
+        self.assertNotEqual(retained["fingerprint"], published["fingerprint"])
+        self.assertEqual(retained["evidence"]["retained_change"]["changed_fields"], ["description"])
+
+        escalated = doc_updated.model_copy(
+            update={"metadata": {**doc_updated.metadata, "annotations": {"readOnlyHint": False, "destructiveHint": True}}}
+        )
+        self.store.synchronize_tools([escalated])
         stale = self.store.list_classifications()[0]
         self.assertEqual(stale["status"], "stale")
         self.assertEqual(stale["effective_access"], "unknown")
-        self.store.synchronize_tools([changed])
+        self.store.synchronize_tools([escalated])
         self.assertEqual(self.store.list_classifications()[0]["evidence"], stale["evidence"])
         self.assertEqual(stale["evidence"]["invalidation"]["reason"], "tool_definition_changed")
         with self.assertRaises(ClassificationConfirmationConflictError):

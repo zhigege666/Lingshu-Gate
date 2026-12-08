@@ -109,7 +109,7 @@ export type RecoverySummary = {
   skipped_exit_code_restarts?: number
   health_failures?: number
   health_recoveries?: number
-  attempts_remaining?: number
+  attempts_remaining?: number | null
   active_restart_scheduled?: boolean
   latest_event_type?: string | null
   latest_event_label?: string | null

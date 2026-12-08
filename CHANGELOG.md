@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.12
+
+- Enable `restart_policy` and `restart_policy.health_check` for external `streamable_http` MCP servers, allowing automatic exponential-backoff reconnection (including `max_attempts: 0` for unlimited retries) and periodic `tools/list` health probing without managing remote processes. Non-retryable trust (`McpHttpTrustError`), credential binding, and reconciliation-guard errors never schedule retries, and `_restart_delay_seconds` caps safely without floating-point overflow on large attempt counts.
+- Open reconnect and health-check fields for external HTTP servers in the Console configuration editor and client/server validation, while keeping managed-process-only exit-code rules isolated.
+- Apply the `access_only` preservation policy to published tool classifications: routine `description`, `input_schema`, or `output_schema` updates without risk escalation retain `published` status, reviewer attribution, and `reviewed_at` while updating the fingerprint and recording `retained_change` audit evidence. Tool removal/reappearance, security-boundary field changes, and risk escalations (`read` -> `write` or `destructive` becoming true) continue to mark classifications `stale` and block access.
+- Isolate the schema validation worker entry point so subprocess startup avoids full application initialization timeouts.
+- No new runtime dependencies or database migrations are added over 0.5.11.
+
 ## 0.5.11
 
 - Add an optional Cloudflare Tunnel cloudflared sidecar profile to both Compose manifests. The tunnel token is mounted from a host file; Gate Core receives no Docker socket or tunnel secret. Add paired setup and security guidance for Compose and Unraid.

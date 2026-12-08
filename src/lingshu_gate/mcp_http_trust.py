@@ -52,6 +52,10 @@ class McpHttpTrustUpdate(BaseModel):
         return value
 
 
+class McpHttpTrustError(ValueError):
+    """The private HTTP MCP endpoint is not authorized by active trust policy."""
+
+
 class McpHttpTrustConflict(ValueError):
     """The administrator must reload a changed trust policy before replacing it."""
 
@@ -121,11 +125,11 @@ class McpHttpTrustStore:
         try:
             policy = self.get(server_id)
         except Exception as exc:
-            raise ValueError("Private HTTP MCP trust could not be read; connection is denied") from exc
+            raise McpHttpTrustError("Private HTTP MCP trust could not be read; connection is denied") from exc
         if (policy["state"] not in ({"active", "pending"} if allow_pending else {"active"})
                 or expected_binding is not None and policy["server_binding"] != expected_binding
                 or not any((item["ip"], item["port"]) == origin for item in policy["origins"])):
-            raise ValueError("Private HTTP MCP endpoint requires administrator-approved trust for this service, exact IP and port")
+            raise McpHttpTrustError("Private HTTP MCP endpoint requires administrator-approved trust for this service, exact IP and port")
         return policy["server_binding"] if isinstance(policy["server_binding"], str) else None
 
     @staticmethod
@@ -280,7 +284,7 @@ def require_mcp_http_endpoint(server_id: str, endpoint: str, trust_store: McpHtt
         try:
             trust_store = McpHttpTrustStore(SQLiteDatabase(settings.db_url, settings.data_dir))
         except Exception as exc:
-            raise ValueError("Private HTTP MCP trust could not be read; connection is denied") from exc
+            raise McpHttpTrustError("Private HTTP MCP trust could not be read; connection is denied") from exc
     if trust_store is None:
-        raise ValueError("Private HTTP MCP endpoint requires administrator-approved trust for this service, exact IP and port")
+        raise McpHttpTrustError("Private HTTP MCP endpoint requires administrator-approved trust for this service, exact IP and port")
     return trust_store.require_endpoint(server_id, endpoint, allow_pending=allow_pending, expected_binding=expected_binding)

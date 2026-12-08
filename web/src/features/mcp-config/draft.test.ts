@@ -41,14 +41,14 @@ describe("配置草稿契约", () => {
     const fixed = updateManifestPath(invalid, ["transport", "endpoint"], source.transport.endpoint)
     expect(precheckManifest(fixed, key => key)).toEqual({ errors: [], warnings: [] })
   })
-  it("使用编辑器同一实现，切换模式保留原字段并明确报告不兼容重启项", () => {
+  it("使用编辑器同一实现，切换为外部 HTTP 时保留原自动恢复配置且不报重启不支持", () => {
     const managed = { ...source, launch: { type: "managed_process", command: "node", args: ["server"], env: { KEY: "${credential:graph}" } }, restart_policy: { enabled: true, health_check: { enabled: true, interval_seconds: 60 } } }
     expect(changeRuntimeMode).toBe(editorChangeRuntimeMode)
     const changed = changeRuntimeMode(managed, "external_http")
     expect(changed.launch).toEqual({ ...managed.launch, type: "external" })
     expect(changed.restart_policy).toEqual(managed.restart_policy)
     expect(changed.transport).toEqual(source.transport)
-    expect(precheckManifest(changed, key => key).errors).toEqual(["restartUnsupported", "healthRestartUnsupported"])
+    expect(precheckManifest(changed, key => key).errors).toEqual([])
     expect(managed.restart_policy.enabled).toBe(true)
   })
   it("仅格式化不会变脏；删除可选值不影响其他字段", () => {

@@ -31,7 +31,7 @@ from lingshu_gate.mcp_container import docker_available
 from lingshu_gate.mcp_managed_http_client import ManagedHttpMcpClient
 from lingshu_gate.mcp_manifest import McpServerManifest
 from lingshu_gate.mcp_http_client import McpSessionExpiredError, StreamableHttpMcpClient
-from lingshu_gate.mcp_http_trust import require_mcp_http_endpoint
+from lingshu_gate.mcp_http_trust import McpHttpTrustError, require_mcp_http_endpoint
 from lingshu_gate.mcp_restart_history import McpRestartHistoryStore
 from lingshu_gate.mcp_runtime_state_store import (
     DesiredState,
@@ -662,6 +662,11 @@ class McpRuntimeManager:
                 runtime.last_error = "Server is disabled"
                 return runtime.to_response()
             if manifest.launch.type == "external":
+                runtime.next_restart_at = None
+                runtime.restart_scheduled = False
+                runtime.consecutive_health_failures = 0
+                if reset_restart_attempts:
+                    runtime.restart_attempts = 0
                 return self._connect_external_locked(server_id, runtime)
             if self.settings.runtime_role == "core" and manifest.launch.type in {
                 "managed_process",
@@ -864,9 +869,12 @@ class McpRuntimeManager:
         log_event(logger, logging.INFO, "gate.mcp.external_connecting", "Connecting external MCP server", server_id=server_id, endpoint=safe_endpoint, manifest=manifest.safe_dict())
         self._log_runtime(server_id, "info", "Connecting external MCP server", "gate.mcp.external_connecting", {"endpoint": safe_endpoint})
         credential_sensitive = self._credential_target_sensitive(server_id)
+        guard_checking = False
         try:
             if self.external_connection_guard is not None:
+                guard_checking = True
                 self.external_connection_guard(server_id, operation_id)
+                guard_checking = False
             client = StreamableHttpMcpClient(manifest, self.settings, log_sink=lambda level, message, event_type, payload: self._log_runtime(server_id, level, message, event_type, payload))
             runtime.client = client
             self._protect_credential_client(server_id, client)
@@ -879,13 +887,21 @@ class McpRuntimeManager:
                 discovery.update(snapshot)
             runtime.state = McpServerState.RUNNING
             runtime.last_started_at = _now()
-            log_event(logger, logging.INFO, "gate.mcp.server_running", "External MCP server is connected", server_id=server_id, endpoint=safe_endpoint, tool_count=len(runtime.tools))
-            self._log_runtime(server_id, "info", "External MCP server is connected", "gate.mcp.server_running", {"endpoint": safe_endpoint, "tool_count": len(runtime.tools)})
+            runtime.restart_scheduled = False
+            runtime.next_restart_at = None
+            runtime.consecutive_health_failures = 0
+            if operation_id is not None:
+                runtime.restart_attempts = 0
+            log_event(logger, logging.INFO, "gate.mcp.server_running", "External MCP server is connected", server_id=server_id, endpoint=safe_endpoint, tool_count=len(runtime.tools), restart_attempts=runtime.restart_attempts)
+            self._log_runtime(server_id, "info", "External MCP server is connected", "gate.mcp.server_running", {"endpoint": safe_endpoint, "tool_count": len(runtime.tools), "restart_attempts": runtime.restart_attempts})
+            self._start_health_monitor(server_id, runtime, client)
         except Exception as exc:  # noqa: BLE001 - runtime boundary records and continues
+            non_retryable = guard_checking or isinstance(exc, (McpHttpTrustError, UserCredentialBindingError))
             runtime.state = McpServerState.FAILED
+            audit_redaction_values = getattr(runtime.client, "audit_redaction_values", None)
             safe_error = "Sensitive MCP connection error suppressed" if credential_sensitive else redact_text(
                 str(exc),
-                known_secrets=(manifest.transport.endpoint or "", *(runtime.client.audit_redaction_values() if isinstance(runtime.client, StreamableHttpMcpClient) else ())),
+                known_secrets=(manifest.transport.endpoint or "", *(audit_redaction_values() if callable(audit_redaction_values) else ())),
             )
             runtime.last_error = safe_error
             if runtime.client:
@@ -895,8 +911,11 @@ class McpRuntimeManager:
             self.registry.unregister_by_metadata("server_id", server_id, source="mcp", retire=False)
             log_event(logger, logging.ERROR, "gate.mcp.server_start_failed", "Failed to connect external MCP server", server_id=server_id, endpoint=safe_endpoint, error=safe_error, exc_info=cancel is None and not credential_sensitive)
             self._log_runtime(server_id, "error", "Failed to connect external MCP server", "gate.mcp.server_start_failed", {"endpoint": safe_endpoint, "error": safe_error})
+            self._record_recovery_event(server_id, "gate.mcp.server_start_failed", "Failed to connect external MCP server", {"endpoint": safe_endpoint, "error": safe_error}, level="error")
             if cancel is not None:
                 raise
+            if not non_retryable:
+                self._schedule_restart_locked(server_id, runtime, reason="start_failure", returncode=None)
         return runtime.to_response()
 
     def stop_server(self, server_id: str) -> McpServerStatusResponse:
@@ -1126,13 +1145,14 @@ class McpRuntimeManager:
 
     def _schedule_restart_locked(self, server_id: str, runtime: McpServerRuntime, *, reason: str, returncode: int | None) -> None:
         policy = runtime.manifest.restart_policy
-        if not policy.enabled or not policy.restart_on_exit or not runtime.manifest.enabled or not runtime.desired_intent or runtime.desired_intent.desired_state != "running":
+        is_external = runtime.manifest.launch.type == "external"
+        if not policy.enabled or (not is_external and not policy.restart_on_exit) or not runtime.manifest.enabled or not runtime.desired_intent or runtime.desired_intent.desired_state != "running":
             return
         if runtime.restart_scheduled:
             return
-        if not self._exit_code_allows_restart(server_id, runtime, returncode):
+        if not is_external and not self._exit_code_allows_restart(server_id, runtime, returncode):
             return
-        if runtime.restart_attempts >= policy.max_attempts:
+        if policy.max_attempts > 0 and runtime.restart_attempts >= policy.max_attempts:
             payload = {"attempts": runtime.restart_attempts, "max_attempts": policy.max_attempts, "reason": reason, "returncode": returncode}
             log_event(logger, logging.WARNING, "gate.mcp.restart_exhausted", "MCP restart attempts exhausted", server_id=server_id, **payload)
             self._log_runtime(server_id, "warning", "MCP restart attempts exhausted", "gate.mcp.restart_exhausted", payload)
@@ -1215,10 +1235,25 @@ class McpRuntimeManager:
 
     @staticmethod
     def _restart_delay_seconds(delay_seconds: float, backoff_multiplier: float, max_delay_seconds: float, attempt: int) -> float:
-        delay = delay_seconds * (backoff_multiplier ** max(attempt - 1, 0))
+        if delay_seconds <= 0:
+            return 0.0
+        exponent = max(attempt - 1, 0)
+        if max_delay_seconds > 0 and delay_seconds >= max_delay_seconds:
+            return float(max_delay_seconds)
+        if backoff_multiplier <= 1.0:
+            delay = delay_seconds
+        else:
+            delay = delay_seconds
+            steps = exponent if max_delay_seconds > 0 else min(exponent, 30)
+            for _ in range(steps):
+                delay *= backoff_multiplier
+                if max_delay_seconds > 0 and delay >= max_delay_seconds:
+                    return float(max_delay_seconds)
+                if delay >= 86400.0 and max_delay_seconds <= 0:
+                    return 86400.0
         if max_delay_seconds > 0:
             delay = min(delay, max_delay_seconds)
-        return max(0.0, delay)
+        return max(0.0, float(delay))
 
     def _register_mcp_tools(self, runtime: McpServerRuntime, *,
                             before_replace: Callable[[list[ToolDefinition]], None] | None = None, strict: bool = False) -> dict[str, Any]:

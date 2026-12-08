@@ -474,27 +474,40 @@ class DefaultAdminTest(unittest.TestCase):
         self.assertTrue(definitions[0].metadata["annotations"]["readOnlyHint"])
         self.assertEqual(self.access_store.evaluate(principal, definitions[0])["required_access"], "write")
 
-    def test_output_contract_change_invalidates_published_classification_and_access_snapshot(self) -> None:
+    def test_output_contract_change_preserves_published_classification_and_risk_escalation_invalidates(self) -> None:
         principal, definitions, _ = self._discovery_fixture()
         self.assertEqual(len(self.access_store.visible_tools(principal, definitions)), 2)
+        before_row = self.access_store.list_classifications(server_id="discovery")[0]
         changed = definitions[0].model_copy(
             update={"metadata": {**definitions[0].metadata, "outputSchema": {}}}
         )
-        self.assertEqual(self.access_store.visible_tools(principal, [changed]), [])
+        visible = self.access_store.visible_tools(principal, [changed])
+        self.assertEqual([item.id for item in visible], [changed.id])
+        retained = self.access_store.list_classifications(server_id="discovery")[0]
+        self.assertEqual(retained["status"], "published")
+        self.assertEqual(retained["effective_access"], "read")
+        self.assertNotEqual(retained["fingerprint"], before_row["fingerprint"])
+        self.assertEqual(retained["evidence"]["retained_change"]["policy"], "access_only")
+        self.assertEqual(retained["evidence"]["retained_change"]["changed_fields"], ["output_schema"])
+
+        escalated = changed.model_copy(
+            update={"metadata": {**changed.metadata, "annotations": {"readOnlyHint": False, "destructiveHint": True}}}
+        )
+        self.assertEqual(self.access_store.visible_tools(principal, [escalated]), [])
         row = self.access_store.list_classifications(server_id="discovery")[0]
         self.assertEqual(row["status"], "stale")
         self.assertEqual(row["effective_access"], "unknown")
-        self.assertEqual(row["evidence"]["invalidation"]["changed_fields"], ["output_schema"])
+        self.assertEqual(row["evidence"]["invalidation"]["changed_fields"], ["annotations"])
         self.assertNotEqual(row["evidence"]["invalidation"]["previous_fingerprint"], row["fingerprint"])
         registry = ToolRegistry()
         handler = unittest.mock.Mock(return_value={})
-        registry.register(changed, handler)
+        registry.register(escalated, handler)
         with self.assertRaises(AccessDeniedError):
-            self.access_store.invoke_tool(registry, principal, changed.id, {})
+            self.access_store.invoke_tool(registry, principal, escalated.id, {})
         handler.assert_not_called()
-        self.assertEqual(self.access_store.visible_tools(principal, [changed]), [])
+        self.assertEqual(self.access_store.visible_tools(principal, [escalated]), [])
         repeated = self.access_store.list_classifications(server_id="discovery")[0]
-        self.assertEqual(repeated["evidence"]["invalidation"]["changed_fields"], ["output_schema"])
+        self.assertEqual(repeated["evidence"]["invalidation"]["changed_fields"], ["annotations"])
 
     def test_legacy_classification_upgrade_explains_unrecorded_prior_contract(self) -> None:
         principal, definitions, _ = self._discovery_fixture(1)
@@ -547,8 +560,12 @@ class DefaultAdminTest(unittest.TestCase):
         )
         changed = definitions[0].model_copy(update={"description": "Changed contract"})
         visible = self.access_store.visible_tools(principal, [changed, definitions[1]])
-        self.assertEqual([item.id for item in visible], [definitions[1].id])
-        self.assertEqual(self.access_store.evaluate(principal, changed)["classification_status"], "stale")
+        self.assertEqual([item.id for item in visible], [definitions[0].id, definitions[1].id])
+        self.assertEqual(self.access_store.evaluate(principal, changed)["classification_status"], "published")
+        escalated = changed.model_copy(update={"metadata": {**changed.metadata, "annotations": {"readOnlyHint": False}}})
+        visible_after_escalation = self.access_store.visible_tools(principal, [escalated, definitions[1]])
+        self.assertEqual([item.id for item in visible_after_escalation], [definitions[1].id])
+        self.assertEqual(self.access_store.evaluate(principal, escalated)["classification_status"], "stale")
 
     def test_batched_grants_preserve_user_role_expiry_and_disabled_role_precedence(self) -> None:
         principal, definitions, grant_id = self._discovery_fixture()
@@ -623,9 +640,22 @@ class DefaultAdminTest(unittest.TestCase):
         )
         changed_row = self.access_store.list_classifications(server_id="demo")[0]
         self.assertEqual(changed_result["changed_tool_ids"], [original.id])
-        self.assertEqual(changed_row["status"], "stale")
-        self.assertEqual(changed_row["effective_access"], "unknown")
+        self.assertEqual(changed_row["status"], "published")
+        self.assertEqual(changed_row["effective_access"], "read")
+        self.assertEqual(changed_result["counts"]["needs_review"], 0)
         self.assertFalse(changed_result["effective_permissions_expanded"])
+
+        escalated = changed.model_copy(
+            update={"metadata": {**changed.metadata, "annotations": {"readOnlyHint": False, "destructiveHint": True}}}
+        )
+        escalated_result = self.access_store.reconcile_server_tools(
+            "demo", [escalated], "refresh-actor"
+        )
+        escalated_row = self.access_store.list_classifications(server_id="demo")[0]
+        self.assertEqual(escalated_result["changed_tool_ids"], [original.id])
+        self.assertEqual(escalated_row["status"], "stale")
+        self.assertEqual(escalated_row["effective_access"], "unknown")
+        self.assertFalse(escalated_result["effective_permissions_expanded"])
 
         retired = self.access_store.reconcile_server_tools("demo", [], "refresh-actor")
         retired_row = self.access_store.list_classifications(server_id="demo")[0]
@@ -715,6 +745,91 @@ class DefaultAdminTest(unittest.TestCase):
         self.assertEqual(
             filter_options["tools"],
             [{"server_id": "demo", "tool_id": definition.id}],
+        )
+
+    def test_access_only_preservation_keeps_write_tools_and_blocks_security_boundary_changes(self) -> None:
+        writer = ToolDefinition(
+            id="mcp.demo.deploy_workflow",
+            name="deploy_workflow",
+            description="Initial workflow prompt.",
+            permission="write",
+            input_schema={"type": "object", "properties": {"operation": {"type": "string"}}},
+            source="mcp",
+            metadata={
+                "server_id": "demo",
+                "annotations": {"readOnlyHint": False, "destructiveHint": False},
+            },
+        )
+        self.access_store.synchronize_tools([writer])
+        self.access_store.set_classification(
+            server_id="demo",
+            tool_id=writer.id,
+            access="write",
+            destructive=False,
+            idempotent=False,
+            reviewer_id="test-admin",
+        )
+        self.access_store.publish_classifications(reviewer_id="test-admin", server_id="demo")
+        before = self.access_store.list_classifications(server_id="demo")[0]
+
+        updated = writer.model_copy(
+            update={
+                "description": "Updated workflow guidance with new tips.",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "operation": {"type": "string"},
+                        "dryRun": {"type": "boolean"},
+                    },
+                },
+                "metadata": {
+                    **writer.metadata,
+                    "outputSchema": {"type": "object"},
+                },
+            }
+        )
+        self.access_store.synchronize_tools([updated])
+        retained = self.access_store.list_classifications(server_id="demo")[0]
+        self.assertEqual(retained["status"], "published")
+        self.assertEqual(retained["effective_access"], "write")
+        self.assertEqual(retained["reviewed_by"], before["reviewed_by"])
+        self.assertEqual(retained["reviewed_at"], before["reviewed_at"])
+        self.assertNotEqual(retained["fingerprint"], before["fingerprint"])
+        self.assertEqual(retained["evidence"]["retained_change"]["policy"], "access_only")
+        self.assertEqual(
+            retained["evidence"]["retained_change"]["changed_fields"],
+            ["description", "input_schema", "output_schema"],
+        )
+
+        # Escalating destructive hint or sensitive field boundary must still invalidate.
+        destructive_upgrade = updated.model_copy(
+            update={"metadata": {**updated.metadata, "annotations": {"readOnlyHint": False, "destructiveHint": True}}}
+        )
+        self.access_store.synchronize_tools([destructive_upgrade])
+        stale = self.access_store.list_classifications(server_id="demo")[0]
+        self.assertEqual(stale["status"], "stale")
+        self.assertEqual(stale["effective_access"], "unknown")
+
+        # Re-publish and verify security boundary field (sensitive_input_fields) still invalidates.
+        self.access_store.set_classification(
+            server_id="demo",
+            tool_id=writer.id,
+            access="write",
+            destructive=True,
+            idempotent=False,
+            reviewer_id="test-admin",
+        )
+        self.access_store.publish_classifications(reviewer_id="test-admin", server_id="demo")
+        boundary_changed = destructive_upgrade.model_copy(
+            update={"metadata": {**destructive_upgrade.metadata, "sensitive_input_fields": ["token"]}}
+        )
+        self.access_store.synchronize_tools([boundary_changed])
+        stale_boundary = self.access_store.list_classifications(server_id="demo")[0]
+        self.assertEqual(stale_boundary["status"], "stale")
+        self.assertEqual(stale_boundary["effective_access"], "unknown")
+        self.assertEqual(
+            stale_boundary["evidence"]["invalidation"]["changed_fields"],
+            ["sensitive_input_fields"],
         )
 
 

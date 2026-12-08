@@ -58,7 +58,7 @@ class PackageConfig(BaseModel):
 
 
 class RestartHealthCheck(BaseModel):
-    """Active health check configuration for a running stdio MCP server."""
+    """Active health check configuration for a running MCP server."""
 
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
@@ -70,7 +70,13 @@ class RestartHealthCheck(BaseModel):
 
 
 class RestartPolicy(BaseModel):
-    """How Gate should recover a managed MCP process after unexpected exit."""
+    """How Gate should recover a managed MCP process or external HTTP connection.
+
+    For external streamable_http servers, this policy controls automatic
+    reconnection and optional health probing; Gate never starts or stops the
+    remote process. Setting ``max_attempts`` to ``0`` enables unlimited
+    backoff retries until connected or explicitly stopped.
+    """
 
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
@@ -335,6 +341,9 @@ class McpServerManifest(BaseModel):
         ) or (
             self.launch.type == "managed_container"
             and self.transport.type == "stdio"
+        ) or (
+            self.launch.type == "external"
+            and self.transport.type == "streamable_http"
         )
         if not restart_supported:
             self.restart_policy.enabled = False
@@ -412,7 +421,13 @@ def manifest_runtime_conflicts(data: dict[str, Any]) -> dict[str, str]:
     restart_supported = (
         launch.get("type") == "managed_process"
         and transport.get("type") in {"stdio", "streamable_http"}
-    ) or (launch.get("type") == "managed_container" and transport.get("type") == "stdio")
+    ) or (
+        launch.get("type") == "managed_container"
+        and transport.get("type") == "stdio"
+    ) or (
+        launch.get("type") == "external"
+        and transport.get("type") == "streamable_http"
+    )
     policy = data.get("restart_policy")
     if not restart_supported and isinstance(policy, dict):
         if enabled(policy.get("enabled", False)):

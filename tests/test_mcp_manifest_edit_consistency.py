@@ -32,11 +32,27 @@ def _external() -> dict[str, Any]:
     }
 
 
+def _unsupported_container_http() -> dict[str, Any]:
+    return {
+        "id": "edit-consistency",
+        "enabled": False,
+        "launch": {
+            "type": "managed_container",
+            "image": "example.test/synthetic@sha256:" + "a" * 64,
+        },
+        "transport": {
+            "type": "streamable_http",
+            "endpoint": "https://synthetic.example.test/mcp",
+        },
+        "auto_start": False,
+    }
+
+
 @pytest.mark.parametrize("flag", [True, "true", 1])
 def test_write_and_precheck_reject_the_same_unsupported_restart_flags(
     tmp_path: Path, flag: Any,
 ) -> None:
-    payload = _external()
+    payload = _unsupported_container_http()
     payload["restart_policy"] = {
         "enabled": flag,
         "health_check": {"enabled": flag},
@@ -62,7 +78,12 @@ def test_failed_edit_preserves_saved_bytes_and_enabled_value(tmp_path: Path) -> 
     store.save_config(original)
     path = tmp_path / "edit-consistency.yaml"
     before = path.read_bytes()
-    edited = {**original, "enabled": True, "restart_policy": {"enabled": True}}
+    edited = {
+        **original,
+        "enabled": True,
+        "launch": {"type": "managed_container", "image": "example.test/synthetic@sha256:" + "a" * 64},
+        "restart_policy": {"enabled": True},
+    }
     with pytest.raises(ValueError, match="Unsupported runtime settings"):
         store.save_config(edited, overwrite=True)
     assert path.read_bytes() == before
@@ -84,7 +105,7 @@ def test_enabled_round_trips_without_enabling_or_starting_other_settings(
 
 
 def test_legacy_read_normalization_remains_readable_without_rewriting_history(tmp_path: Path) -> None:
-    payload = {**_external(), "restart_policy": {"enabled": True, "health_check": {"enabled": True}}}
+    payload = {**_unsupported_container_http(), "restart_policy": {"enabled": True, "health_check": {"enabled": True}}}
     path = tmp_path / "edit-consistency.json"
     text = json.dumps(payload)
     path.write_text(text)
@@ -93,6 +114,30 @@ def test_legacy_read_normalization_remains_readable_without_rewriting_history(tm
     assert loaded.restart_policy.health_check.enabled is False
     assert path.read_text() == text
     assert McpServerManifest.model_validate(payload).restart_policy.enabled is False
+
+
+def test_external_http_restart_and_health_check_policy_are_supported_and_round_trip(tmp_path: Path) -> None:
+    payload = {
+        **_external(),
+        "restart_policy": {
+            "enabled": True,
+            "max_attempts": 0,
+            "delay_seconds": 5,
+            "backoff_multiplier": 2,
+            "max_delay_seconds": 60,
+            "health_check": {"enabled": True, "interval_seconds": 30, "timeout_seconds": 10, "failure_threshold": 3},
+        },
+    }
+    settings = Settings(data_dir=tmp_path, config_dir=tmp_path / "mcp.d")
+    store = McpConfigStore(settings.config_dir)
+    result = validate_mcp_manifest(settings, store, payload)
+    assert result["ok"] is True
+    assert result["can_apply"] is True
+    store.save_config(payload)
+    saved = store.load_manifest(payload["id"])
+    assert saved.restart_policy.enabled is True
+    assert saved.restart_policy.max_attempts == 0
+    assert saved.restart_policy.health_check.enabled is True
 
 
 def test_managed_http_restart_policy_is_supported_without_altering_the_draft() -> None:
