@@ -19,6 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Toaster } from "@/components/ui/toast"
 import { getAvailableTokenScopes, getDefaultTokenScopes, getTokenScopeGroups, getTokenScopeOptions, isTokenScopeAdministrator } from "@/features/personal-token-scopes"
 import { McpClientSettingsDialog } from "@/features/mcp-client-settings-dialog"
+import { browserClientSettings, clientConfiguration } from "@/features/mcp-client-settings"
 import type { Locale, TFunction } from "@/i18n"
 import { formatDateTime } from "@/lib/utils"
 import { TableEmptyRow } from "@/pages/page-utils"
@@ -43,9 +44,10 @@ const copy = {
     scopeUpdated: "范围已更新",
     expandScopeTitle: "确认扩大 Token 范围",
     expandScopeDescription: "新增范围会立即赋予现有 Token，客户端无需更换 Token。确认继续？",
-    tokenOnce: "Token 明文只显示一次，请立即复制并保存在安全位置。",
+    tokenOnce: "请立即复制并妥善保存 Token；能否再次回显取决于系统设置。",
     copied: "已复制",
     copyToken: "复制 Token",
+    copyConfiguration: "复制客户端配置",
     copyFailed: "复制失败，请手动复制 Token。",
     prefix: "Token 前缀",
     createdAt: "创建时间",
@@ -77,9 +79,10 @@ const copy = {
     scopeUpdated: "Scopes updated",
     expandScopeTitle: "Confirm scope expansion",
     expandScopeDescription: "New scopes take effect immediately for the existing token. Clients do not need a new token. Continue?",
-    tokenOnce: "The token value is shown once. Copy it now and store it securely.",
+    tokenOnce: "Copy and store the token securely. Recovery depends on the system setting.",
     copied: "Copied",
     copyToken: "Copy token",
+    copyConfiguration: "Copy client configuration",
     copyFailed: "Copy failed. Copy the token manually.",
     prefix: "Token prefix",
     createdAt: "Created",
@@ -225,6 +228,16 @@ export function PersonalTokensPage({ locale, t }: { locale: Locale; t: TFunction
     }
   }
 
+  async function copyConfiguration() {
+    if (!newToken) return
+    try {
+      await navigator.clipboard.writeText(clientConfiguration(browserClientSettings(window.location.origin), newToken))
+      setMessage(c.copied)
+    } catch {
+      setFormError(c.copyFailed)
+    }
+  }
+
   async function revoke(token: PersonalToken) {
     if (busy || saving.current) return
     if (!(await confirm({ title: c.revoke, description: `${token.name} · ${token.token_prefix}`, destructive: true }))) return
@@ -282,7 +295,7 @@ export function PersonalTokensPage({ locale, t }: { locale: Locale; t: TFunction
       </Card>
 
       <FormDialog dirty={!newToken && draft !== baseline.current} open={dialogOpen} onClose={() => void closeEditor()} title={editingToken ? c.editScopes : c.newToken} description={editingToken ? `${editingToken.name} · ${editingToken.token_prefix}` : undefined} closeLabel={t("close")} pending={busy} error={formError} className="max-w-3xl"
-        footer={newToken ? <><Button variant="outline" disabled={busy} onClick={() => void closeEditor()}>{t("close")}</Button><Button onClick={() => void copyToken()}><Copy />{c.copyToken}</Button></> : <><Button variant="outline" disabled={busy} onClick={() => void closeEditor()}>{t("cancel")}</Button><Button type="submit" form="personal-token-editor" disabled={busy || scopes.length === 0 || (!editingToken && !name.trim())}>{editingToken ? c.saveScopes : c.create}</Button></>}>
+        footer={newToken ? <><Button variant="outline" disabled={busy} onClick={() => void closeEditor()}>{t("close")}</Button><Button variant="outline" onClick={() => void copyToken()}><Copy />{c.copyToken}</Button><Button onClick={() => void copyConfiguration()}><Copy />{c.copyConfiguration}</Button></> : <><Button variant="outline" disabled={busy} onClick={() => void closeEditor()}>{t("cancel")}</Button><Button type="submit" form="personal-token-editor" disabled={busy || scopes.length === 0 || (!editingToken && !name.trim())}>{editingToken ? c.saveScopes : c.create}</Button></>}>
         {newToken ? <Alert><AlertDescription><p className="mb-2 font-medium">{c.tokenOnce}</p><code className="block break-all rounded-md bg-muted p-3 text-xs">{newToken}</code></AlertDescription></Alert> : <form id="personal-token-editor" className="flex flex-col gap-4" onSubmit={event => { event.preventDefault(); void (editingToken ? updateScopes() : create()) }}>
               {!editingToken && <div className="flex flex-col gap-2"><Label htmlFor="token-name">{c.name}</Label><Input id="token-name" disabled={busy} value={name} onChange={(event) => setName(event.target.value)} /></div>}
               <div className="flex min-w-0 flex-col gap-3">

@@ -1,5 +1,6 @@
 export type ToolDiscoveryMode = "direct" | "on_demand"
 export type McpClientSettings = { name: string; endpoint: string }
+export const clientSettingsStorageKey = "lingshu-gate-mcp-client-settings"
 
 export function clientEndpoint(settings: McpClientSettings): string {
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(settings.name)) throw new Error("client_name_invalid")
@@ -11,6 +12,14 @@ export function clientEndpoint(settings: McpClientSettings): string {
   return url.toString()
 }
 
-export function clientConfiguration(settings: McpClientSettings): string {
-  return JSON.stringify({ mcpServers: { [settings.name]: { type: "http", url: clientEndpoint(settings), headers: { Authorization: "Bearer <YOUR_GATE_TOKEN>" } } } }, null, 2)
+export function clientConfiguration(settings: McpClientSettings, token?: string): string {
+  return JSON.stringify({ mcpServers: { [settings.name]: { type: "http", url: clientEndpoint(settings), headers: { Authorization: `Bearer ${token || "<YOUR_GATE_TOKEN>"}` } } } }, null, 2)
+}
+
+export function browserClientSettings(origin: string): McpClientSettings {
+  const initial = { name: "gate", endpoint: `${origin}/mcp` }
+  try {
+    const saved = JSON.parse(localStorage.getItem(clientSettingsStorageKey) || "null") as McpClientSettings | null
+    return saved ? { name: saved.name, endpoint: clientEndpoint(saved) } : initial
+  } catch { return initial }
 }

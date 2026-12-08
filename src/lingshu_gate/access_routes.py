@@ -24,6 +24,7 @@ from lingshu_gate.mcp_runtime import McpRuntimeManager
 from lingshu_gate.models import ToolDefinition
 from lingshu_gate.observability_store import ObservabilityStore
 from lingshu_gate.registry import ToolRegistry
+from lingshu_gate.token_recovery import TokenRecoveryUnavailable
 from lingshu_gate.user_credential_store import UserCredentialStore
 
 
@@ -658,6 +659,8 @@ def register_access_routes(
                 scopes=request.scopes,
                 expires_at=request.expires_at,
             )
+        except TokenRecoveryUnavailable as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

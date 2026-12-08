@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.14
+
+- Add a default-enabled system setting for API token recovery. Newly created tokens retain hash-based authentication and store a separate encrypted recovery copy; only the owner's active Console session can recover an active token.
+- Allow owners to verify and bind a known older token to a recoverable encrypted copy; existing hash-only tokens cannot be reconstructed automatically. Copy complete client configuration at creation or from authorization details.
+- Disabling recovery prevents retrieval and does not store recoverable copies for tokens created while disabled. Existing ciphertext remains available if recovery is re-enabled. Policy changes, binding and recovery are audited without secret values.
+- Apply SQLite migration `0026_gate_token_recovery`; back up the database and `data_dir/api-token-recovery.key` together. No new runtime dependency is added.
+
 ## 0.5.13
 
 - Refine light and dark surface contrast, typography spacing, and main content width (`1680px` centered cap) across the Console for wide desktop viewports (`1920×1080`, `2560×1440`, `2560×1080`, and `1600×900`).

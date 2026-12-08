@@ -8,7 +8,11 @@ This guide describes the current development source. It does not assert publicat
 
 **My authorizations** combines personal Gate API tokens, Gate OAuth grants and external-provider grants. Authentication type remains a property of each record; the underlying credentials, protocol and revocation targets remain distinct. The legacy personal-token bookmark opens the combined page with the API-token filter. Revoking one record affects that source record only. Each source reports loading failures separately; a partially loaded list is not a complete total.
 
-Use **New authorization** to create an API token. OAuth grants still originate from the client's actual authorization flow. An API-token secret appears only in the successful creation response and one-time display; listing records never recovers it. Scope and quota edits require the active owner's Console session and `credentials.manage.self`.
+Use **New authorization** to create an API token. OAuth grants still originate from the client's actual authorization flow. The creation result can copy a complete MCP client configuration. Scope and quota edits require the active owner's Console session and `credentials.manage.self`.
+
+**System settings → Token recovery** defaults to enabled. New API tokens keep their existing authentication hash and additionally store an encrypted recoverable copy; opening client settings from that token's authorization details retrieves it only for its active owner Console session. Token lists remain masked. Disabling recovery immediately prevents retrieval and stops saving recoverable copies for newly created tokens; existing ciphertext is retained and becomes available again when the setting is re-enabled. Tokens created before this feature or while disabled have no recoverable copy. Their owner can enter the original token once to verify it against the stored hash and save an encrypted copy, or create a new token if the original is lost.
+
+The `data_dir/api-token-recovery.key` file encrypts these copies and must be backed up with the database, with access restricted to the Gate service account. Losing the key prevents recovery; Gate does not silently replace a missing key while encrypted copies exist. Disabling the setting does not erase ciphertext or the key. Recovery and policy changes are audited without secret values. Use HTTPS or a trusted transport for the Console and MCP connections, because client configuration contains a usable bearer token.
 
 ## MCP scope
 

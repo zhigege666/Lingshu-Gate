@@ -48,7 +48,7 @@ The service ID in the example is `demo`. If you change it, use the tool referenc
 
 ## Create a restricted caller
 
-Create a separate active viewer account and grant it **read** access to this demo service. Sign in as that user, change its password if required, and create a personal API token with functional scope `tools.read` and continuous **read-only** access to this service. Keep its discovery mode **On demand**, without added pins. Copy the one-time token; listing tokens cannot recover its secret.
+Create a separate active viewer account and grant it **read** access to this demo service. Sign in as that user, change its password if required, and create a personal API token with functional scope `tools.read` and continuous **read-only** access to this service. Keep its discovery mode **On demand**, without added pins. Save the token; the list remains masked and owner recovery depends on the system setting.
 
 Use this separate token for the following requests. An administrator's own token does not demonstrate restricted access. Save only the non-secret JSON bodies to a local `request.json` outside the repository. In a local Bash terminal, this helper sends the bearer through standard input rather than external process arguments:
 

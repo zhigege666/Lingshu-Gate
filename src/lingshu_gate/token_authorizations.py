@@ -1,6 +1,7 @@
 """个人 API 令牌业务范围、配额与事务内确认。"""
 from __future__ import annotations
 
+import hmac
 import json
 import secrets
 import sqlite3
@@ -12,12 +13,13 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from lingshu_gate.access_control import AccessControlStore
+from lingshu_gate.access_control import AccessControlStore, AccessDeniedError
 from lingshu_gate.application.console_session_security import live_console_session
 from lingshu_gate.auth import AuthPrincipal, AuthStore, _is_expired, hash_secret, iso_now
 from lingshu_gate.mcp_authorization_policy import bind_server_policies, server_binding, tool_snapshot
 from lingshu_gate.observability_store import ObservabilityStore
 from lingshu_gate.registry import RegistrySnapshotCapacityError, ToolRegistry
+from lingshu_gate.token_recovery import TokenRecoveryUnavailable
 from lingshu_gate.interfaces.control_api.console_security import console_origin_allowed
 
 
@@ -46,6 +48,68 @@ class TokenAuthorizationStore:
             raise HTTPException(403, detail="session_required")
         self.access.require_control_permission(current, "credentials.manage.self")
         return current
+
+    def _manager(self, principal: AuthPrincipal, session: str) -> AuthPrincipal:
+        current = live_console_session(self.auth, principal, session)
+        if not self.auth.enabled or current is None:
+            raise HTTPException(403, detail="session_required")
+        try:
+            self.access.require_control_permission(current, "system_settings.manage")
+        except AccessDeniedError:
+            raise HTTPException(403, detail="permission_denied") from None
+        return current
+
+    def recovery_settings(self, principal: AuthPrincipal, session: str) -> dict[str, object]:
+        self._manager(principal, session)
+        with self.auth.database.session() as connection:
+            return self.auth.token_recovery.settings(connection)
+
+    def save_recovery_settings(self, principal: AuthPrincipal, session: str, enabled: bool,
+                               expected_revision: int) -> dict[str, object]:
+        with self.auth.database.session() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = self._manager(principal, session)
+            previous = self.auth.token_recovery.settings(connection)
+            if previous["revision"] != expected_revision:
+                raise HTTPException(409, detail="revision_conflict")
+            connection.execute("UPDATE api_token_recovery_settings SET enabled=?,revision=revision+1 WHERE id=1",
+                               (int(enabled),))
+            self.observability.emit_event("gate.auth.token_recovery_settings_updated", source="auth",
+                subject_type="settings", subject_id="api_token_recovery", connection=connection,
+                payload={"actor_id": current.id, "previous_enabled": previous["enabled"], "enabled": enabled})
+            return self.auth.token_recovery.settings(connection)
+
+    def recovery_secret(self, principal: AuthPrincipal, session: str, token_id: str,
+                        supplied: str | None = None) -> dict[str, object]:
+        with self.auth.database.session() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = self._owner(principal, session)
+            row = connection.execute("SELECT token_hash,revoked_at,expires_at FROM api_tokens WHERE id=? AND user_id=?",
+                                     (token_id, current.id)).fetchone()
+            if row is None:
+                raise HTTPException(404, detail="token_not_found")
+            if row["revoked_at"] or _is_expired(row["expires_at"]):
+                raise HTTPException(409, detail="token_authorization_unavailable")
+            state: str
+            value: str | None
+            if supplied is not None:
+                if not self.auth.token_recovery.settings(connection)["enabled"]:
+                    raise HTTPException(409, detail="token_recovery_disabled")
+                if not hmac.compare_digest(hash_secret(supplied), row["token_hash"]):
+                    raise HTTPException(400, detail="token_secret_mismatch")
+                self.auth.token_recovery.save(connection, token_id, supplied)
+                state, value = "available", supplied
+                event = "gate.auth.token_recovery_bound"
+            else:
+                state, value = self.auth.token_recovery.read(connection, token_id)
+                event = "gate.auth.token_recovery_read"
+            if value is not None:
+                # 密文被误关联或篡改时不得把其他令牌返回给当前用户。
+                if not hmac.compare_digest(hash_secret(value), row["token_hash"]):
+                    raise TokenRecoveryUnavailable("token_recovery_secret_unavailable")
+                self.observability.emit_event(event, source="auth", subject_type="token", subject_id=token_id,
+                    payload={"actor_id": current.id}, connection=connection)
+            return {"state": state, **({"token": value} if value is not None else {})}
 
     def _state(self, connection: sqlite3.Connection, principal: AuthPrincipal, target_id: str) -> dict[str, Any]:
         if target_id == "new":
@@ -260,6 +324,7 @@ class TokenAuthorizationStore:
             if secret:
                 connection.execute("INSERT INTO api_tokens(id,user_id,name,token_hash,token_prefix,scopes_json,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
                     (token_id, principal.id, target["name"], hash_secret(secret), secret[:9] + "…", json.dumps(target["scopes"]), target["expires_at"], iso_now()))
+                self.auth.token_recovery.save(connection, token_id, secret)
             else:
                 connection.execute("UPDATE api_tokens SET scopes_json=? WHERE id=? AND user_id=? AND revoked_at IS NULL",
                                    (json.dumps(target["scopes"]), token_id, principal.id))
@@ -310,13 +375,65 @@ class TokenAuthorizationSave(TokenAuthorizationChange):
     confirmation: str = Field(min_length=40, max_length=128)
 
 
+class TokenRecoverySettingsChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = Field(strict=True)
+    expected_revision: int = Field(ge=0, strict=True)
+
+
 def register_token_authorization_routes(app: FastAPI, store: TokenAuthorizationStore,
                                         require_viewer: Callable[[Request], AuthPrincipal]) -> None:
     """新编辑合同仅允许本人 Console 会话；旧 scopes PATCH 保留原合同。"""
     def owner(request: Request, principal: AuthPrincipal = Depends(require_viewer)) -> AuthPrincipal:
         if not console_origin_allowed(request, required=request.method not in {"GET", "HEAD"}):
             raise HTTPException(403, detail="invalid_origin")
-        return store._owner(principal, request.cookies.get(store.auth.cookie_name, ""))
+        try:
+            return store._owner(principal, request.cookies.get(store.auth.cookie_name, ""))
+        except AccessDeniedError:
+            raise HTTPException(403, detail="permission_denied") from None
+
+    def manager(request: Request, principal: AuthPrincipal = Depends(require_viewer)) -> AuthPrincipal:
+        if not console_origin_allowed(request, required=request.method not in {"GET", "HEAD"}):
+            raise HTTPException(403, detail="invalid_origin")
+        return store._manager(principal, request.cookies.get(store.auth.cookie_name, ""))
+
+    def no_store(value: dict[str, object]) -> JSONResponse:
+        return JSONResponse(value, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+    @app.get("/v1/system-settings/token-recovery", tags=["settings"])
+    def get_recovery_settings(request: Request, principal: AuthPrincipal = Depends(manager)) -> JSONResponse:
+        return no_store(store.recovery_settings(principal, request.cookies.get(store.auth.cookie_name, "")))
+
+    @app.put("/v1/system-settings/token-recovery", tags=["settings"])
+    def put_recovery_settings(request: Request, body: TokenRecoverySettingsChange,
+                              principal: AuthPrincipal = Depends(manager)) -> JSONResponse:
+        return no_store(store.save_recovery_settings(principal, request.cookies.get(store.auth.cookie_name, ""),
+                                                      body.enabled, body.expected_revision))
+
+    @app.post("/v1/auth/tokens/{token_id}/recovery-secret", tags=["auth"])
+    def read_recovery_secret(token_id: str, request: Request,
+                             principal: AuthPrincipal = Depends(owner)) -> JSONResponse:
+        try:
+            return no_store(store.recovery_secret(principal, request.cookies.get(store.auth.cookie_name, ""), token_id))
+        except TokenRecoveryUnavailable as exc:
+            raise HTTPException(409, detail=str(exc)) from None
+
+    @app.post("/v1/auth/tokens/{token_id}/recovery-secret/bind", tags=["auth"])
+    async def bind_recovery_secret(token_id: str, request: Request,
+                                   principal: AuthPrincipal = Depends(owner)) -> JSONResponse:
+        # 不让校验异常或审计记录回显提交的令牌。
+        try:
+            body = await request.json()
+        except (ValueError, UnicodeError):
+            raise HTTPException(400, detail="token_secret_invalid") from None
+        if (not isinstance(body, dict) or set(body) != {"token"} or not isinstance(body["token"], str)
+                or not 1 <= len(body["token"]) <= 512):
+            raise HTTPException(400, detail="token_secret_invalid")
+        try:
+            return no_store(store.recovery_secret(principal, request.cookies.get(store.auth.cookie_name, ""),
+                                                  token_id, supplied=body["token"]))
+        except TokenRecoveryUnavailable as exc:
+            raise HTTPException(409, detail=str(exc)) from None
 
     def options(request: Request, principal: AuthPrincipal, token_id: str) -> JSONResponse:
         return JSONResponse(store.options(principal, request.cookies.get(store.auth.cookie_name, ""), token_id),
@@ -327,6 +444,8 @@ def register_token_authorization_routes(app: FastAPI, store: TokenAuthorizationS
         try:
             result = store.change(principal, request.cookies.get(store.auth.cookie_name, ""), token_id,
                                   body.model_dump(exclude_none=True), save=save)
+        except TokenRecoveryUnavailable as exc:
+            raise HTTPException(409, detail=str(exc)) from None
         except ValueError as exc:
             raise HTTPException(400, detail=str(exc)) from exc
         return JSONResponse(result, headers={"Cache-Control": "no-store"})

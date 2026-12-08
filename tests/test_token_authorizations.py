@@ -35,7 +35,7 @@ def save(tokens, gate, target="new", **overrides):
     return tokens.change(owner, session, target, {**body, "confirmation": preview["confirmation"]}, save=True)
 
 
-def test_create_scope_and_secret_are_atomic_and_only_returned_once(tokens, gate):
+def test_create_scope_and_secret_are_atomic_and_lists_stay_masked(tokens, gate):
     created = save(tokens, gate, name="Synthetic token", server_policies=[{"server_id": "A", "mode": "continuous", "access": "read"}])
     assert created["rate_per_minute"] == 6000 and created["concurrency"] == 100
     assert created["authorization_mode"] == "independent" and created["authorization_revision"] == 1
@@ -98,6 +98,7 @@ def test_audit_failure_rolls_back_secret_and_policy_and_confirmation(tokens, gat
         save(tokens, gate, tool_ids=["mcp.A.read"])
     assert gate["db"].query_all("SELECT * FROM api_tokens") == []
     assert gate["db"].query_all("SELECT * FROM api_token_authorizations") == []
+    assert gate["db"].query_all("SELECT * FROM api_token_recovery_secrets") == []
     assert gate["db"].query_one("SELECT COUNT(*) FROM api_token_authorization_tickets WHERE purpose='confirmation'")[0] == 1
 
 

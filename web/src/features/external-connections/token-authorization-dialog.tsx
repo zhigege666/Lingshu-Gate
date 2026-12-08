@@ -8,6 +8,7 @@ import { getAvailableTokenScopes, getDefaultTokenScopes, getTokenScopeOptions } 
 import { TokenScopeSelector } from "@/pages/personal-tokens-page"
 import type { PersonalToken } from "@/api/client"
 import type { Locale, TFunction } from "@/i18n"
+import { browserClientSettings, clientConfiguration } from "@/features/mcp-client-settings"
 import { oauthError, oauthRequest, OAuthRequestError, type OAuthScopeGroup, type OAuthTool } from "./oauth-api"
 import { OAuthToolPicker } from "./oauth-tool-picker"
 import { McpAuthorizationEditor, McpPolicyDifference, QuotaSettings, validQuotas, type McpServerPolicy, type McpAuthorizationMode } from "./mcp-authorization-editor"
@@ -30,7 +31,7 @@ export function TokenAuthorizationDialog({ target, create, locale, t, onClose, o
   const [policies, setPolicies] = useState<McpServerPolicy[]>([]), [modes, setModes] = useState<Record<string, McpAuthorizationMode>>({})
   const [rate, setRate] = useState<number | null>(6000), [concurrency, setConcurrency] = useState<number | null>(100)
   const [busy, setBusy] = useState(false), [error, setError] = useState("")
-  const [secret, setSecret] = useState(""), [copied, setCopied] = useState(false), [uncertain, setUncertain] = useState(false)
+  const [secret, setSecret] = useState(""), [copied, setCopied] = useState(false), [copiedConfig, setCopiedConfig] = useState(false), [uncertain, setUncertain] = useState(false)
   const generation = useRef(0), baseline = useRef(""), locked = useRef(false)
   const editTrigger = useRef<HTMLElement | null>(null), editFocusPending = useRef(false), wasOpen = useRef(false)
   const editReturnScope = useRef<HTMLElement | null>(null)
@@ -62,7 +63,7 @@ export function TokenAuthorizationDialog({ target, create, locale, t, onClose, o
   async function close() {
     if (busy) return
     if (!secret) { await closeDraft(); return }
-    if (await confirm({ title: zh ? "令牌已创建" : "Token created", description: zh ? "关闭后无法再次查看明文，请确认已保存。" : "The secret cannot be viewed again after closing. Confirm that you have saved it.", confirmText: zh ? "已保存，关闭" : "Saved; close", cancelText: zh ? "返回保存" : "Return to save" })) finishClose()
+    if (await confirm({ title: zh ? "令牌已创建" : "Token created", description: zh ? "请确认已保存令牌；能否再次回显取决于系统设置。" : "Confirm that you saved the token. Recovery depends on the system setting.", confirmText: zh ? "已保存，关闭" : "Saved; close", cancelText: zh ? "返回保存" : "Return to save" })) finishClose()
   }
   async function load(reconcile = false) {
     const current = ++generation.current
@@ -71,13 +72,13 @@ export function TokenAuthorizationDialog({ target, create, locale, t, onClose, o
       const next = await oauthRequest<TokenOptions>(`${path}/authorization-options`)
       if (current !== generation.current) return
       setOptions(next); setUncertain(reconcile && create && uncertain)
-      if (reconcile && create && uncertain) { onSaved(); setError(zh ? "已刷新授权列表。请关闭后核对创建结果；令牌明文无法再次读取，请勿重复创建。" : "Authorization list refreshed. Close and review the creation result. Token secrets cannot be recovered; do not create a duplicate.") }
+      if (reconcile && create && uncertain) { onSaved(); setError(zh ? "已刷新授权列表。请关闭后核对创建结果，勿重复创建。" : "Authorization list refreshed. Close and review the creation result; do not create a duplicate.") }
       if (!reconcile) {
         const initialScopes = target ? next.scopes : getDefaultTokenScopes(getAvailableTokenScopes(user), user)
         const nextRate = next.rate_per_minute ?? 6000, nextConcurrency = next.concurrency ?? 100
         setScopes(initialScopes); setSelected(next.tool_ids); setPolicies(next.server_policies); setMode(next.mode); setRate(nextRate); setConcurrency(nextConcurrency)
         setModes(Object.fromEntries([...next.tools, ...(next.selected_tools || [])].filter(tool => next.tool_ids.includes(tool.id)).map(tool => [tool.server_id, "selected"])))
-        setName(target?.name || "MCP Client"); setExpiresAt(""); setSecret(""); setCopied(false)
+        setName(target?.name || "MCP Client"); setExpiresAt(""); setSecret(""); setCopied(false); setCopiedConfig(false)
         baseline.current = JSON.stringify({ name: target?.name || "MCP Client", expiresAt: "", scopes: initialScopes, selected: next.tool_ids, policies: next.server_policies, mode: next.mode, rate: nextRate, concurrency: nextConcurrency })
       }
     } catch (cause) { if (current === generation.current) setError(oauthError(cause, zh)) }
@@ -118,8 +119,8 @@ export function TokenAuthorizationDialog({ target, create, locale, t, onClose, o
       setError(oauthError(cause, zh))
     } } finally { locked.current = false; if (current === generation.current) setBusy(false) }
   }
-  return <><FormDialog onCloseAutoFocus={event => { event.preventDefault(); editFocusPending.current = true; restoreEditFocus() }} open={open} title={target ? zh ? "调整授权" : "Adjust authorization" : zh ? "创建 API 令牌" : "Create API token"} description={target ? `${target.name} · ${target.token_prefix}` : undefined} closeLabel={t("close")} className="max-w-6xl" pending={busy} dirty={dirty || Boolean(secret)} error={error} onClose={() => void close()} footer={secret ? <><Button onClick={() => void close()}>{t("close")}</Button><Button type="primary" onClick={async () => { try { await navigator.clipboard.writeText(secret); setCopied(true) } catch { setError(zh ? "复制失败，请手动复制。" : "Copy failed. Copy manually.") } }}>{copied ? zh ? "已复制" : "Copied" : zh ? "复制令牌" : "Copy token"}</Button></> : <><Button disabled={busy} onClick={() => void close()}>{t("cancel")}</Button><Button type="primary" disabled={busy || !options || uncertain || !validQuotas(rate, concurrency) || !scopes.length || (!target && !name.trim()) || (Boolean(target) && !dirty)} onClick={() => void save()}>{zh ? "保存授权" : "Save authorization"}</Button></>}>
-    {secret ? <div><p>{zh ? "令牌明文只显示一次，请保存。" : "This token is shown only once. Save it now."}</p><code className="block break-all rounded border p-3">{secret}</code></div> : <div className="space-y-4">
+  return <><FormDialog onCloseAutoFocus={event => { event.preventDefault(); editFocusPending.current = true; restoreEditFocus() }} open={open} title={target ? zh ? "调整授权" : "Adjust authorization" : zh ? "创建 API 令牌" : "Create API token"} description={target ? `${target.name} · ${target.token_prefix}` : undefined} closeLabel={t("close")} className="max-w-6xl" pending={busy} dirty={dirty || Boolean(secret)} error={error} onClose={() => void close()} footer={secret ? <><Button onClick={() => void close()}>{t("close")}</Button><Button onClick={async () => { try { await navigator.clipboard.writeText(secret); setCopied(true) } catch { setError(zh ? "复制失败，请手动复制。" : "Copy failed. Copy manually.") } }}>{copied ? zh ? "已复制" : "Copied" : zh ? "复制令牌" : "Copy token"}</Button><Button type="primary" onClick={async () => { try { await navigator.clipboard.writeText(clientConfiguration(browserClientSettings(window.location.origin), secret)); setCopiedConfig(true) } catch { setError(zh ? "复制配置失败，请检查客户端设置。" : "Copy failed. Check the client settings.") } }}>{copiedConfig ? zh ? "配置已复制" : "Copied" : zh ? "复制客户端配置" : "Copy client configuration"}</Button></> : <><Button disabled={busy} onClick={() => void close()}>{t("cancel")}</Button><Button type="primary" disabled={busy || !options || uncertain || !validQuotas(rate, concurrency) || !scopes.length || (!target && !name.trim()) || (Boolean(target) && !dirty)} onClick={() => void save()}>{zh ? "保存授权" : "Save authorization"}</Button></>}>
+    {secret ? <div><p>{zh ? "请保存令牌；能否再次回显取决于系统设置。" : "Save the token. Recovery depends on the system setting."}</p><code className="block break-all rounded border p-3">{secret}</code></div> : <div className="space-y-4">
       {!options && <Button loading={busy} onClick={() => void load()}>{zh ? "读取授权范围" : "Load authorization scope"}</Button>}
       {uncertain && <div role="alert">{zh ? "保存结果未知。草稿已保留，请先读取实际记录；不要重复创建令牌。" : "Save result unknown. Your draft is retained. Read the saved state before retrying; do not create another token."}<Button onClick={() => void load(true)}>{zh ? "读取实际记录" : "Read saved state"}</Button></div>}
       {options && <>

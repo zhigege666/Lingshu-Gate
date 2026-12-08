@@ -21,6 +21,7 @@ from fastapi import HTTPException, Request, status
 from lingshu_gate.config import Settings
 from lingshu_gate.database import SQLiteDatabase
 from lingshu_gate.logging import log_event
+from lingshu_gate.token_recovery import TokenRecoveryStore
 
 
 if TYPE_CHECKING:
@@ -130,8 +131,14 @@ class AuthStore:
         from lingshu_gate.persistence.token_authorizations_migration import (
             TOKEN_AUTHORIZATIONS_MIGRATION_ID, apply_token_authorizations_migration,
         )
-        MigrationRunner(database.connect, (Migration(TOKEN_AUTHORIZATIONS_MIGRATION_ID,
-                                                     apply_token_authorizations_migration),)).run()
+        from lingshu_gate.persistence.token_recovery_migration import (
+            TOKEN_RECOVERY_MIGRATION_ID, apply_token_recovery_migration,
+        )
+        MigrationRunner(database.connect, (
+            Migration(TOKEN_AUTHORIZATIONS_MIGRATION_ID, apply_token_authorizations_migration),
+            Migration(TOKEN_RECOVERY_MIGRATION_ID, apply_token_recovery_migration),
+        )).run()
+        self.token_recovery = TokenRecoveryStore(settings.data_dir)
         self.initial_admin_credentials_path = (
             settings.data_dir / INITIAL_ADMIN_CREDENTIALS_FILE
         )
@@ -505,24 +512,27 @@ class AuthStore:
         token = f"lgt_{secrets.token_urlsafe(32)}"
         token_id = str(uuid4())
         created_at = iso_now()
-        self.database.execute(
-            """
-            INSERT INTO api_tokens
-                (id, user_id, name, token_hash, token_prefix, scopes_json,
-                 expires_at, revoked_at, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
-            """,
-            (
-                token_id,
-                principal.id,
-                name,
-                hash_secret(token),
-                f"{token[:9]}…",
-                json.dumps(requested_scopes),
-                expires_at,
-                created_at,
-            ),
-        )
+        with self.database.session() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """
+                INSERT INTO api_tokens
+                    (id, user_id, name, token_hash, token_prefix, scopes_json,
+                     expires_at, revoked_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
+                """,
+                (
+                    token_id,
+                    principal.id,
+                    name,
+                    hash_secret(token),
+                    f"{token[:9]}…",
+                    json.dumps(requested_scopes),
+                    expires_at,
+                    created_at,
+                ),
+            )
+            self.token_recovery.save(connection, token_id, token)
         return {
             "id": token_id,
             "name": name,
