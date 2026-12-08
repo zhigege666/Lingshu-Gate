@@ -2,7 +2,7 @@
 
 A self-hosted MCP gateway that connects tools, limits who can call them, and records what happened.
 
-[简体中文](README.zh-CN.md) · [Download 0.5.12](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.12) · [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Security](SECURITY.md)
+[简体中文](README.zh-CN.md) · [Download 0.5.13](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.13) · [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Security](SECURITY.md)
 
 <img src="docs/images/console/en-US/v0.5.0-discovery.png" alt="Lingshu Gate 0.5.0: per-authorization pinned tools, logical groups and bounded text previews" width="1200">
 
@@ -30,7 +30,7 @@ Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/). Read `data/initial-admin-
 
 ### Released Docker trial
 
-Verify and extract `lingshu-gate-v0.5.12-docker-compose.tar.gz`, enter that directory and run:
+Verify and extract `lingshu-gate-v0.5.13-docker-compose.tar.gz`, enter that directory and run:
 
 ```bash
 cp .env.quickstart.example .env.quickstart
@@ -64,6 +64,14 @@ For a source Docker build, run `mkdir -p runtime/workspace` and `docker compose 
 The [included demo walkthrough](docs/first-call.md) needs no external service account or desktop MCP client. Start the independent in-memory demo, connect it in Gate, review and publish three tools, then create a separate read-only caller. Follow `tools/list → gate_catalog_search → gate_tool_describe → gate_tool_invoke` using the returned tool reference and revision.
 
 Check the successful audit, deny a write with an unchanged counter, reject an invalid revision, stop/restart the demo and revoke the caller. Gate startup, tool discovery, classification confirmation and publication are separate steps; access still requires both resource grants and token scope.
+
+## 0.5.13 — Console visual hierarchy, collapsible navigation, and wide desktop ergonomics
+
+- Refine light and dark surface contrast, typography spacing, and a `1680px` centered content cap, paired with a compact `56px` top bar, a single-screen sidebar at `1600×900`, and a persisted `60px` icon-only collapsed rail toggle.
+- Redesign the authentication entry page with an architectural grid brand panel, top-right theme/locale switches, clearer input hints and disabled submit states, and Enter submission.
+- Organize the MCP configuration editor into grouped sections, widen the tool classification `flags` column with status quick-filter pills and an actionable select-all button, and add a persisted card/list view toggle to the tool catalog.
+
+See the [changelog](CHANGELOG.md) and the [bilingual release notes](packaging/release-notes.md).
 
 ## 0.5.12 — External HTTP auto-reconnect and access-only classification retention
 

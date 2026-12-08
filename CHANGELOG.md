@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.13
+
+- Refine light and dark surface contrast, typography spacing, and main content width (`1680px` centered cap) across the Console for wide desktop viewports (`1920×1080`, `2560×1440`, `2560×1080`, and `1600×900`).
+- Redesign the top bar (`56px`) and sidebar into a compact, single-screen navigation layout at `1600×900` with a persisted `60px` icon-only collapsed rail toggle, unified compact page headers, and wider split-pane service lists.
+- Redesign the authentication entry page with an architectural grid brand panel, top-right theme/locale toggles, clearer input hints and disabled submit states, and `<form onSubmit>` Enter submission.
+- Organize the MCP configuration editor into grouped sections, constrain narrow numeric inputs, add wider Chinese manifest label spacing, widen the tool-review `flags` column so state badges fit cleanly, add status summary quick-filter pills and an actionable multi-select button in tool classification review, and add a persisted card/list view toggle in the tool catalog.
+- No new runtime dependencies or database migrations are added over 0.5.12.
+
 ## 0.5.12
 
 - Enable `restart_policy` and `restart_policy.health_check` for external `streamable_http` MCP servers, allowing automatic exponential-backoff reconnection (including `max_attempts: 0` for unlimited retries) and periodic `tools/list` health probing without managing remote processes. Non-retryable trust (`McpHttpTrustError`), credential binding, and reconciliation-guard errors never schedule retries, and `_restart_delay_seconds` caps safely without floating-point overflow on large attempt counts.
