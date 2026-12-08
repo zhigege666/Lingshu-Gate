@@ -1,14 +1,16 @@
 import { authRequest, AuthRequestError } from "@/api/auth-request"
 import { fetchGateVersion } from "@/api/gate-version"
 import { gateVersionText, type GateVersionState } from "@/features/gate-version"
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react"
-import { ShieldCheck, UserPlus } from "lucide-react"
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { Globe, Moon, ShieldCheck, Sun, UserPlus } from "lucide-react"
+import { useOptionalConsoleDesign } from "@/components/console-design-provider"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { getInitialLocale, translate, type Locale } from "@/i18n"
+import "./auth-gate.css"
 
 const AUTH_COPY = {
   "zh-CN": {
@@ -35,6 +37,9 @@ const AUTH_COPY = {
     newPassword: "新密码",
     confirmPassword: "确认密码",
     passwordHint: "至少 8 位字符",
+    usernamePlaceholder: "输入用户名",
+    passwordPlaceholder: "输入登录密码",
+    displayNamePlaceholder: "输入显示名称",
     loginSubmit: "登录",
     registerSubmit: "提交注册",
     changeSubmit: "保存新密码",
@@ -68,6 +73,9 @@ const AUTH_COPY = {
     newPassword: "New password",
     confirmPassword: "Confirm password",
     passwordHint: "At least 8 characters",
+    usernamePlaceholder: "Enter your username",
+    passwordPlaceholder: "Enter your password",
+    displayNamePlaceholder: "Enter a display name",
     loginSubmit: "Sign in",
     registerSubmit: "Submit registration",
     changeSubmit: "Save new password",
@@ -114,7 +122,8 @@ export function useAuth() {
 }
 
 export function AuthGate({ children }: AuthGateProps) {
-  const locale = getInitialLocale()
+  const design = useOptionalConsoleDesign()
+  const locale = design?.locale ?? getInitialLocale()
   const c = AUTH_COPY[locale]
   const [runtimeVersion, setRuntimeVersion] = useState<GateVersionState>({ status: "loading" })
   const versionText = gateVersionText(runtimeVersion, locale)
@@ -240,50 +249,69 @@ export function AuthGate({ children }: AuthGateProps) {
   if (mode === "login" || mode === "register" || mode === "password") {
     const isRegister = mode === "register"
     const isPasswordChange = mode === "password"
+    const submitDisabled = busy || (!isPasswordChange && !username) || password.length < (mode === "login" ? 1 : 8) || ((isRegister || isPasswordChange) && !confirmPassword)
+    function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
+      event.preventDefault()
+      if (submitDisabled) return
+      if (isRegister) void register()
+      else if (isPasswordChange) void changePassword()
+      else void submit()
+    }
     return (
-      <div className="grid min-h-screen bg-background text-foreground lg:grid-cols-[minmax(360px,0.9fr)_minmax(460px,1.1fr)]">
-        <section className="hidden flex-col justify-between border-r bg-primary p-10 text-primary-foreground lg:flex">
-          <div className="flex items-center gap-3">
-            <div className="flex size-11 items-center justify-center rounded-xl bg-white/95 shadow-sm"><img src="/lingshu-gate-icon.svg" alt="Lingshu Gate" className="size-7" /></div>
-            <div><div className="font-semibold">Lingshu Gate</div><div className="text-xs text-primary-foreground/70">Access Governance Console</div></div>
+      <div className="grid min-h-screen bg-background text-foreground lg:grid-cols-[minmax(420px,0.92fr)_minmax(500px,1.08fr)]">
+        <section className="auth-brand-panel hidden flex-col justify-between border-r border-white/10 p-12 lg:flex">
+          <div className="auth-brand-grid" aria-hidden="true" />
+          <div className="relative flex items-center gap-3.5">
+            <div className="flex size-11 items-center justify-center rounded-xl border border-white/15 bg-white/95 shadow-md"><img src="/lingshu-gate-icon.svg" alt="Lingshu Gate" className="size-7" /></div>
+            <div><div className="text-base font-semibold tracking-tight text-white">Lingshu Gate</div><div className="text-xs text-slate-300/80">Access Governance Console</div></div>
           </div>
-          <div className="max-w-xl">
-            <div className="mb-4 text-xs font-semibold tracking-[0.2em] text-primary-foreground/70">{c.productEyebrow}</div>
-            <h1 className="text-4xl font-semibold leading-tight tracking-tight">{c.productTitle}</h1>
-            <p className="mt-5 max-w-lg text-base leading-7 text-primary-foreground/75">{c.productDesc}</p>
-            <div className="mt-8 grid gap-3 text-sm text-primary-foreground/85">
-              <div className="flex items-center gap-3"><ShieldCheck className="size-5" />{c.classificationFeature}</div>
-              <div className="flex items-center gap-3"><UserPlus className="size-5" />{c.lifecycleFeature}</div>
+          <div className="relative max-w-xl">
+            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-blue-400/30 bg-blue-500/15 px-3 py-1 text-[11px] font-semibold tracking-[0.18em] text-blue-200">{c.productEyebrow}</div>
+            <h1 className="text-4xl font-semibold leading-tight tracking-tight text-white">{c.productTitle}</h1>
+            <p className="mt-4 max-w-lg text-base leading-7 text-slate-300">{c.productDesc}</p>
+            <div className="mt-8 grid gap-3 text-sm text-slate-200">
+              <div className="auth-brand-feature"><ShieldCheck className="size-5 shrink-0 text-blue-400" /><span>{c.classificationFeature}</span></div>
+              <div className="auth-brand-feature"><UserPlus className="size-5 shrink-0 text-sky-400" /><span>{c.lifecycleFeature}</span></div>
             </div>
           </div>
-          <div className="space-y-2 text-xs">
-            <div className="text-primary-foreground/60">Lingshu Gate · MCP Gateway</div>
-            <p className="w-fit max-w-full break-all rounded-md bg-background px-2 py-1 text-foreground" aria-live="polite" data-gate-version>
+          <div className="relative flex items-center justify-between gap-4 border-t border-white/10 pt-5 text-xs text-slate-400">
+            <span>Lingshu Gate · MCP Gateway</span>
+            <p className="w-fit max-w-full break-all rounded-md border border-white/12 bg-white/8 px-2.5 py-1 text-slate-200" aria-live="polite" data-gate-version>
               {runtimeVersion.status === "ready" && `${translate(locale, "version")} `}<span className="font-mono">{versionText}</span>
             </p>
           </div>
         </section>
-        <div className="flex items-center justify-center p-5 sm:p-8">
-        <Card className="w-full max-w-md border-border/80 shadow-xl shadow-primary/5">
-          <CardHeader>
-            <div className="mb-3 flex items-center gap-3 lg:hidden">
-              <div className="flex size-10 items-center justify-center rounded-xl border bg-background shadow-sm"><img src="/lingshu-gate-icon.svg" alt="Lingshu Gate" className="size-6" /></div>
-              <div className="min-w-0"><div className="text-sm font-semibold">Lingshu Gate</div><p className="break-all text-xs text-muted-foreground" aria-live="polite" data-gate-version>{runtimeVersion.status === "ready" && `${translate(locale, "version")} `}<span className="font-mono">{versionText}</span></p></div>
-            </div>
-            <CardTitle>{isRegister ? c.registerTitle : isPasswordChange ? c.changeTitle : c.loginTitle}</CardTitle>
-            <CardDescription>{isRegister ? c.registerDesc : isPasswordChange ? c.changeDesc : c.loginDesc}</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-4">
-            {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription>{error === c.timeout && <Button variant="outline" size="sm" disabled={busy} onClick={() => void loadMe()}>{c.retrySession}</Button>}</Alert>}
-            {notice && <Alert><AlertDescription>{notice}</AlertDescription></Alert>}
-            {isRegister && <div className="flex flex-col gap-2"><Label htmlFor="auth-display-name">{c.displayName}</Label><Input id="auth-display-name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} autoComplete="name" /></div>}
-            {!isPasswordChange && <div className="flex flex-col gap-2"><Label htmlFor="auth-username">{c.username}</Label><Input id="auth-username" value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" /></div>}
-            <div className="flex flex-col gap-2"><Label htmlFor="auth-password">{isPasswordChange ? c.newPassword : c.password}</Label><Input id="auth-password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "login" ? "current-password" : "new-password"} />{mode !== "login" && <div className="text-xs text-muted-foreground">{c.passwordHint}</div>}</div>
-            {(isRegister || isPasswordChange) && <div className="flex flex-col gap-2"><Label htmlFor="auth-confirm-password">{c.confirmPassword}</Label><Input id="auth-confirm-password" type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" /></div>}
-            <Button className="w-full" onClick={isRegister ? register : isPasswordChange ? changePassword : submit} disabled={busy || (!isPasswordChange && !username) || password.length < (mode === "login" ? 1 : 8) || ((isRegister || isPasswordChange) && !confirmPassword)}>{isRegister ? c.registerSubmit : isPasswordChange ? c.changeSubmit : c.loginSubmit}</Button>
-            {(mode === "login" || mode === "register") && <Button variant="ghost" className="w-full" disabled={busy} onClick={() => { if (submitting.current) return; setMode(isRegister ? "login" : "register"); setError(null); setNotice(null) }}>{isRegister ? c.loginLink : c.registerLink}</Button>}
-          </CardContent>
-        </Card>
+        <div className="relative flex flex-col items-center justify-center p-6 sm:p-10">
+          {design && <div className="absolute right-6 top-6 flex items-center gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => design.setLocale(locale === "zh-CN" ? "en-US" : "zh-CN")} aria-label={locale === "zh-CN" ? "切换语言" : "Switch language"}>
+              <Globe className="size-4" />{locale === "zh-CN" ? "EN" : "中文"}
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => design.setTheme(design.theme === "dark" ? "light" : "dark")} aria-label={locale === "zh-CN" ? "切换主题" : "Toggle theme"}>
+              {design.theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+            </Button>
+          </div>}
+          <Card className="w-full max-w-[420px] border-border/80 shadow-xl shadow-black/10">
+            <CardHeader className="space-y-1.5">
+              <div className="mb-3 flex items-center gap-3 lg:hidden">
+                <div className="flex size-10 items-center justify-center rounded-xl border bg-background shadow-sm"><img src="/lingshu-gate-icon.svg" alt="Lingshu Gate" className="size-6" /></div>
+                <div className="min-w-0"><div className="text-sm font-semibold">Lingshu Gate</div><p className="break-all text-xs text-muted-foreground" aria-live="polite" data-gate-version>{runtimeVersion.status === "ready" && `${translate(locale, "version")} `}<span className="font-mono">{versionText}</span></p></div>
+              </div>
+              <CardTitle className="text-xl">{isRegister ? c.registerTitle : isPasswordChange ? c.changeTitle : c.loginTitle}</CardTitle>
+              <CardDescription>{isRegister ? c.registerDesc : isPasswordChange ? c.changeDesc : c.loginDesc}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form className="flex flex-col gap-4" onSubmit={handleFormSubmit}>
+                {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription>{error === c.timeout && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void loadMe()}>{c.retrySession}</Button>}</Alert>}
+                {notice && <Alert><AlertDescription>{notice}</AlertDescription></Alert>}
+                {isRegister && <div className="flex flex-col gap-2"><Label htmlFor="auth-display-name">{c.displayName}</Label><Input id="auth-display-name" placeholder={c.displayNamePlaceholder} value={displayName} onChange={(event) => setDisplayName(event.target.value)} autoComplete="name" /></div>}
+                {!isPasswordChange && <div className="flex flex-col gap-2"><Label htmlFor="auth-username">{c.username}</Label><Input id="auth-username" placeholder={c.usernamePlaceholder} value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" /></div>}
+                <div className="flex flex-col gap-2"><Label htmlFor="auth-password">{isPasswordChange ? c.newPassword : c.password}</Label><Input id="auth-password" type="password" placeholder={c.passwordPlaceholder} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "login" ? "current-password" : "new-password"} />{mode !== "login" && <div className="text-xs text-muted-foreground">{c.passwordHint}</div>}</div>
+                {(isRegister || isPasswordChange) && <div className="flex flex-col gap-2"><Label htmlFor="auth-confirm-password">{c.confirmPassword}</Label><Input id="auth-confirm-password" type="password" placeholder={c.passwordPlaceholder} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" /></div>}
+                <Button type="submit" className="auth-submit-btn mt-1 h-10 w-full font-medium" disabled={submitDisabled}>{isRegister ? c.registerSubmit : isPasswordChange ? c.changeSubmit : c.loginSubmit}</Button>
+                {(mode === "login" || mode === "register") && <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={() => { if (submitting.current) return; setMode(isRegister ? "login" : "register"); setError(null); setNotice(null) }}>{isRegister ? c.loginLink : c.registerLink}</Button>}
+              </form>
+            </CardContent>
+          </Card>
         </div>
       </div>
     )

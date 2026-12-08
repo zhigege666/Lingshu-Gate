@@ -13,12 +13,12 @@
   .tool-review-workspace .page-header-toolbar .page-toolbar-search { min-width: 0; flex-basis: 100%; }
   .tool-review-workspace .page-toolbar-search > .ant-input-affix-wrapper { min-width: 0; }
 }
-.tool-review-table { min-width: 1172px; table-layout: fixed; }
+.tool-review-table { width: 100%; min-width: 1080px; table-layout: fixed; }
 .tool-review-table th { white-space: nowrap; }
 .tool-review-table td:nth-child(2) { overflow-wrap: anywhere; }
 .tool-review-table td:nth-child(5), .tool-review-table td:nth-child(7), .tool-review-table td:last-child, .tool-review-table td:nth-child(n+3) .inline-flex { white-space: nowrap; }
 .tool-review-table th:last-child, .tool-review-table td:last-child {
-  width: 144px; min-width: 144px; max-width: 144px;
+  width: 112px; min-width: 112px; max-width: 112px;
   position: sticky; right: 0; background: hsl(var(--card));
   box-shadow: -1px 0 hsl(var(--border));
 }
@@ -30,7 +30,7 @@
    for identities instead of freezing most of the viewport. */
 @media (min-width: 1024px) {
   .tool-review-table th:nth-child(7), .tool-review-table td:nth-child(7) {
-    position: sticky; right: 144px; background: hsl(var(--card));
+    position: sticky; right: 112px; background: hsl(var(--card));
     box-shadow: -1px 0 hsl(var(--border));
   }
   .tool-review-table td:nth-child(7) { z-index: 1; }

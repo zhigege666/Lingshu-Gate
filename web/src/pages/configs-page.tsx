@@ -120,11 +120,11 @@ export function ConfigsPage(props: {
             <Table className="maintenance-table maintenance-config-table">
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableHead className="w-[280px] font-semibold">{zh ? "服务与配置 ID" : "Server & Config ID"}</TableHead>
-                  <TableHead className="w-[140px] font-semibold">{zh ? "运行方式" : "Runtime Mode"}</TableHead>
-                  <TableHead className="w-[160px] font-semibold">{zh ? "启动策略" : "Startup policy"}</TableHead>
+                  <TableHead className="w-[260px] font-semibold">{zh ? "服务与配置 ID" : "Server & Config ID"}</TableHead>
+                  <TableHead className="w-[130px] font-semibold">{zh ? "运行方式" : "Runtime Mode"}</TableHead>
+                  <TableHead className="w-[140px] font-semibold">{zh ? "启动策略" : "Startup policy"}</TableHead>
                   <TableHead className="font-semibold">{t("path")}</TableHead>
-                  <TableHead className="min-w-[240px] text-right font-semibold">{t("actions")}</TableHead>
+                  <TableHead className="w-[220px] text-right font-semibold">{t("actions")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -159,12 +159,12 @@ export function ConfigsPage(props: {
                           <span title={startup.description} className="text-xs text-muted-foreground">{startup.label}</span>
                         )}
                       </TableCell>
-                      <TableCell className="py-3 max-w-md">
+                      <TableCell className="py-3">
                         <span className="truncate block font-mono text-xs text-muted-foreground" title={config.path}>
                           {config.path}
                         </span>
                       </TableCell>
-                      <TableCell className="min-w-[240px] py-3 text-right" onClick={(event) => event.stopPropagation()}>
+                      <TableCell className="w-[220px] py-3 text-right" onClick={(event) => event.stopPropagation()}>
                         <div className="flex items-center justify-end gap-2 whitespace-nowrap">
                           <Button
                             size="sm"

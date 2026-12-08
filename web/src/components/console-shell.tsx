@@ -3,8 +3,8 @@ import {
   type ComponentPropsWithRef, type ComponentRef, type ReactNode, type RefObject,
 } from "react"
 import {
-  ApiOutlined, DownOutlined, GlobalOutlined, LogoutOutlined, MenuOutlined, MoonOutlined,
-  ReloadOutlined, SearchOutlined, SunOutlined,
+  ApiOutlined, DownOutlined, GlobalOutlined, LogoutOutlined, MenuFoldOutlined, MenuOutlined,
+  MenuUnfoldOutlined, MoonOutlined, ReloadOutlined, SearchOutlined, SunOutlined,
 } from "@ant-design/icons"
 import { Avatar, Button, Drawer, Dropdown, Menu, Select, Tooltip, type MenuProps } from "antd"
 import type { AuthUser } from "@/components/auth-gate"
@@ -40,9 +40,20 @@ const AccountMenuPopup = forwardRef<{ focus: (options?: FocusOptions) => void },
     : children
 })
 
+const RAIL_COLLAPSED_KEY = "lingshu-gate-rail-collapsed"
+
+function readInitialRailCollapsed(): boolean {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(RAIL_COLLAPSED_KEY) === "true"
+  } catch {
+    return false
+  }
+}
+
 export function ConsoleShell({ view, title, user, version, groups, items, busy, onNavigate, onSearch, onRefresh, onLogout, children }: Props) {
   const { theme, setTheme, locale, setLocale } = useConsoleDesign()
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [railCollapsed, setRailCollapsed] = useState(readInitialRailCollapsed)
   const [accountOpen, setAccountOpen] = useState(false)
   const accountMenuOpen = useRef(false)
   const accountTrigger = useRef<HTMLButtonElement>(null)
@@ -93,9 +104,20 @@ export function ConsoleShell({ view, title, user, version, groups, items, busy, 
     }),
   }))
 
-  return <div className="console-shell">
+  function toggleRailCollapsed() {
+    setRailCollapsed((prev) => {
+      const next = !prev
+      try { window.localStorage.setItem(RAIL_COLLAPSED_KEY, String(next)) } catch { /* ignore storage errors */ }
+      return next
+    })
+  }
+
+  return <div className="console-shell" data-rail-collapsed={railCollapsed}>
     <header className="console-header">
       <Button className="console-mobile-menu" type="text" icon={<MenuOutlined />} onClick={() => setMobileOpen(true)} aria-label={zh ? "打开导航" : "Open navigation"} />
+      <Tooltip title={railCollapsed ? (zh ? "展开侧栏" : "Expand sidebar") : (zh ? "收起侧栏" : "Collapse sidebar")}>
+        <Button className="console-rail-toggle" type="text" icon={railCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={toggleRailCollapsed} aria-label={railCollapsed ? (zh ? "展开侧栏" : "Expand sidebar") : (zh ? "收起侧栏" : "Collapse sidebar")} aria-pressed={railCollapsed} />
+      </Tooltip>
       <a href="#/dashboard" className="console-brand" aria-label={`Lingshu Gate ${version}`}>
         <img src="/lingshu-gate-icon.svg" alt="" />
         <span className="console-brand-label">

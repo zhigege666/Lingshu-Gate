@@ -52,20 +52,20 @@ export function ConsoleDesignProvider({ children, initialLocale }: { children: R
   const theme = useMemo<ThemeConfig>(() => ({
     algorithm: mode === "dark" ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm,
     token: {
-      colorPrimary: mode === "dark" ? "#3b82f6" : "#1d62d0",
-      colorInfo: mode === "dark" ? "#3b82f6" : "#1d62d0",
+      colorPrimary: mode === "dark" ? "#4589f7" : "#185ed8",
+      colorInfo: mode === "dark" ? "#4589f7" : "#185ed8",
       colorSuccess: mode === "dark" ? "#4ade80" : "#15803d",
       colorWarning: mode === "dark" ? "#fbbf24" : "#a16207",
       colorError: mode === "dark" ? "#fda4af" : "#b42318",
-      colorBgBase: mode === "dark" ? "#0d121a" : "#ffffff",
-      colorBgContainer: mode === "dark" ? "#131a24" : "#ffffff",
-      colorBgElevated: mode === "dark" ? "#1a2330" : "#ffffff",
+      colorBgBase: mode === "dark" ? "#0c1017" : "#f4f6fa",
+      colorBgContainer: mode === "dark" ? "#151c27" : "#ffffff",
+      colorBgElevated: mode === "dark" ? "#1d2534" : "#ffffff",
       // Match --input and --border in index.css for AntD and native controls.
-      colorBorder: mode === "dark" ? "hsl(215, 20%, 49%)" : "hsl(216, 16%, 54%)",
-      colorBorderSecondary: mode === "dark" ? "hsl(216, 24%, 33%)" : "hsl(216, 22%, 86%)",
-      colorSplit: mode === "dark" ? "hsl(216, 24%, 33%)" : "hsl(216, 22%, 86%)",
-      colorText: mode === "dark" ? "#e6edf7" : "#1b273b",
-      colorTextSecondary: mode === "dark" ? "#9daec4" : "#64748b",
+      colorBorder: mode === "dark" ? "hsl(217, 18%, 30%)" : "hsl(215, 16%, 74%)",
+      colorBorderSecondary: mode === "dark" ? "hsl(218, 20%, 21%)" : "hsl(216, 20%, 89%)",
+      colorSplit: mode === "dark" ? "hsl(218, 20%, 21%)" : "hsl(216, 20%, 89%)",
+      colorText: mode === "dark" ? "#e4ebf5" : "#172133",
+      colorTextSecondary: mode === "dark" ? "#93a3ba" : "#64748b",
       fontFamily: '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif',
       fontSize: 14,
       fontSizeSM: 13,
@@ -79,7 +79,7 @@ export function ConsoleDesignProvider({ children, initialLocale }: { children: R
       boxShadow: "0 10px 32px rgb(0 0 0 / 16%)",
     },
     components: {
-      Button: { primaryShadow: "none", defaultShadow: "none", colorPrimary: "#1d62d0", colorPrimaryHover: "#1755b7", colorPrimaryActive: "#124699", paddingInline: 16, paddingInlineSM: 12 },
+      Button: { primaryShadow: "none", defaultShadow: "none", colorPrimary: "#185ed8", colorPrimaryHover: "#1551bd", colorPrimaryActive: "#11449e", paddingInline: 16, paddingInlineSM: 12 },
       Tabs: { horizontalItemGutter: 24, titleFontSize: 14 },
       Table: { cellPaddingBlock: dimensions.cellBlock, cellPaddingInline: dimensions.cellInline, cellPaddingBlockMD: dimensions.cellCompact, cellPaddingInlineMD: dimensions.cellInline, cellPaddingBlockSM: dimensions.cellCompact, cellPaddingInlineSM: dimensions.cellInline, headerBorderRadius: 0 },
       Card: { bodyPadding: dimensions.panelPadding, headerPadding: dimensions.panelPadding, borderRadiusLG: dimensions.panelRadius, headerFontSize: 16 },
@@ -95,6 +95,10 @@ export function ConsoleDesignProvider({ children, initialLocale }: { children: R
       {children}
     </ConfigProvider>
   </ConsoleDesignContext.Provider>
+}
+
+export function useOptionalConsoleDesign() {
+  return useContext(ConsoleDesignContext)
 }
 
 export function useConsoleDesign() {

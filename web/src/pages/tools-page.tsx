@@ -2,22 +2,35 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Select } from "antd"
 import { FilterRadio } from "@/components/filter-radio"
 import { useRemainingViewport } from "@/components/use-remaining-viewport"
-import { ArrowUpRight, ChevronLeft, ChevronRight, Eye, PencilLine, Play, Plug, Server, Wrench } from "lucide-react"
+import { ArrowUpRight, ChevronLeft, ChevronRight, Eye, LayoutGrid, List, PencilLine, Play, Plug, Server, Wrench } from "lucide-react"
 import type { McpServer, ToolDefinition } from "@/api/client"
 import { JsonPanel } from "@/components/json-panel"
 import { InlineEmpty, PageHeader, PageToolbar } from "@/components/page-shell"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { DEFAULT_TOOL_PAGE_SIZE, ALL_TOOL_SERVICES, BUILTIN_TOOL_SERVICE, filterTools, paginateTools, toolAccess, toolServerId, toolServiceOptions, type ToolAccess } from "@/features/tool-catalog"
 import { builtinOriginBadge, toolOriginName } from "@/features/tool-origin"
 import { ArgumentPolicyDialog } from "@/features/argument-policy/policy-dialog"
 import type { Locale, TFunction } from "@/i18n"
 import "./tools-page.css"
 
-export type ToolCatalogViewState = { query: string; service: string; access: "all" | ToolAccess; page: number; pageSize: number; scrollTop: number; selectedId?: string | null }
+export type ToolCatalogDisplayMode = "cards" | "list"
+const TOOL_DISPLAY_MODE_KEY = "lingshu-gate-tool-display-mode"
+
+function readInitialDisplayMode(): ToolCatalogDisplayMode {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(TOOL_DISPLAY_MODE_KEY) === "list" ? "list" : "cards"
+  } catch {
+    return "cards"
+  }
+}
+
+export type ToolCatalogViewState = { query: string; service: string; access: "all" | ToolAccess; page: number; pageSize: number; scrollTop: number; selectedId?: string | null; displayMode?: ToolCatalogDisplayMode }
 export const initialToolCatalogView: ToolCatalogViewState = { query: "", service: ALL_TOOL_SERVICES, access: "all", page: 1, pageSize: DEFAULT_TOOL_PAGE_SIZE, scrollTop: 0 }
 
 type Props = {
@@ -42,10 +55,11 @@ export function ToolsPage({ tools, servers, loading, error, t, onInvoke, onRefre
   const [access, setAccess] = useState<"all" | ToolAccess>(viewState.access)
   const [page, setPage] = useState(viewState.page)
   const [pageSize, setPageSize] = useState(viewState.pageSize)
+  const [displayMode, setDisplayMode] = useState<ToolCatalogDisplayMode>(() => viewState.displayMode ?? readInitialDisplayMode())
   const container = useRemainingViewport()
   const listViewport = useRef<HTMLDivElement>(null)
   const latestView = useRef(viewState)
-  latestView.current = { query, service, access, page, pageSize, scrollTop: viewState.scrollTop, selectedId }
+  latestView.current = { query, service, access, page, pageSize, scrollTop: viewState.scrollTop, selectedId, displayMode }
   const notifyView = useRef(onViewStateChange)
   notifyView.current = onViewStateChange
   useEffect(() => {
@@ -76,6 +90,12 @@ export function ToolsPage({ tools, servers, loading, error, t, onInvoke, onRefre
   }
   function resetFilters() {
     setQuery(""); setService(ALL_TOOL_SERVICES); setAccess("all"); setPage(1)
+  }
+
+  function changeDisplayMode(next: ToolCatalogDisplayMode) {
+    setDisplayMode(next)
+    try { window.localStorage.setItem(TOOL_DISPLAY_MODE_KEY, next) } catch { /* ignore storage errors */ }
+    notifyView.current?.({ ...latestView.current, displayMode: next })
   }
 
   return <div className="tool-catalog" ref={container}>
@@ -115,7 +135,17 @@ export function ToolsPage({ tools, servers, loading, error, t, onInvoke, onRefre
 
     <div className="tool-catalog-summary" role="status">
       <span><strong>{t("toolRegistry")}</strong><Badge variant="secondary">{loading ? "…" : filteredTools.length}</Badge></span>
-      <span>{loading ? t("toolCatalogLoading") : `${t("total")} ${tools.length} ${t("tools")}`}</span>
+      <div className="tool-catalog-summary-right">
+        <span>{loading ? t("toolCatalogLoading") : `${t("total")} ${tools.length} ${t("tools")}`}</span>
+        <div className="tool-catalog-view-toggle" role="group" aria-label={locale === "zh-CN" ? "视图切换" : "View mode"}>
+          <button type="button" aria-pressed={displayMode === "cards"} onClick={() => changeDisplayMode("cards")}>
+            <LayoutGrid className="size-3.5" aria-hidden="true" />{locale === "zh-CN" ? "卡片" : "Cards"}
+          </button>
+          <button type="button" aria-pressed={displayMode === "list"} onClick={() => changeDisplayMode("list")}>
+            <List className="size-3.5" aria-hidden="true" />{locale === "zh-CN" ? "列表" : "List"}
+          </button>
+        </div>
+      </div>
     </div>
 
     <div className="tool-catalog-scroll" ref={listViewport} tabIndex={0} role="region" aria-label={t("tools")}>
@@ -125,7 +155,44 @@ export function ToolsPage({ tools, servers, loading, error, t, onInvoke, onRefre
       {Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-60" />)}
     </div> : filteredTools.length === 0 ? <div className="tool-catalog-empty">
       <InlineEmpty title={t(filtered ? "noMatchingTools" : "noData")} description={t("toolCatalogEmptyHint")} action={filtered ? <Button variant="outline" onClick={resetFilters}>{t("resetFilters")}</Button> : undefined} />
-    </div> : <>
+    </div> : displayMode === "list" ? <Card>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>{locale === "zh-CN" ? "工具名称 / ID" : "Tool / ID"}</TableHead>
+            <TableHead>{t("source")}</TableHead>
+            <TableHead>{t("permission")}</TableHead>
+            <TableHead>{t("toolPermissionDeclaration")}</TableHead>
+            <TableHead className="text-right">{t("actions")}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {paged.items.map(tool => {
+            const level = toolAccess(tool)
+            const AccessIcon = level === "read" ? Eye : level === "write" ? PencilLine : null
+            return <TableRow key={tool.id}>
+              <TableCell>
+                <div className="font-medium">{tool.name || tool.id}</div>
+                {tool.name && tool.name !== tool.id && <code className="text-xs text-muted-foreground">{tool.id}</code>}
+              </TableCell>
+              <TableCell className="text-xs text-muted-foreground">{serviceLabel(tool)}</TableCell>
+              <TableCell>
+                <Badge variant="outline" className={`tool-access-badge tool-access-${level}`}>
+                  {AccessIcon && <AccessIcon aria-hidden="true" />}{accessLabel(level)}
+                </Badge>
+              </TableCell>
+              <TableCell><code className="rounded bg-muted px-1.5 py-0.5 text-xs">{tool.permission}</code></TableCell>
+              <TableCell className="text-right">
+                <div className="inline-flex items-center justify-end gap-1.5">
+                  <Button size="sm" variant="ghost" onClick={() => setSelectedId(tool.id)} aria-label={`${t("detail")} · ${tool.name || tool.id}`}>{t("detail")}<ArrowUpRight /></Button>
+                  <Button size="sm" variant="outline" className="tool-card-invoke" onClick={() => onInvoke(tool.id)} aria-label={`${t("invokeTool")} · ${tool.name || tool.id}`}><Play />{t("invoke")}</Button>
+                </div>
+              </TableCell>
+            </TableRow>
+          })}
+        </TableBody>
+      </Table>
+    </Card> : <>
       <div className="tool-catalog-grid">
         {paged.items.map(tool => {
           const level = toolAccess(tool)
@@ -134,7 +201,7 @@ export function ToolsPage({ tools, servers, loading, error, t, onInvoke, onRefre
           return <article key={tool.id} className="tool-catalog-card" aria-label={tool.name || tool.id}>
             <div className="tool-card-heading">
               <span className="tool-card-icon"><ToolIcon aria-hidden="true" /></span>
-              <div className="tool-card-name"><h2>{tool.name || tool.id}</h2>{tool.name && tool.name !== tool.id && <code>{tool.id}</code>}</div>
+              <div className="tool-card-name"><h2 title={tool.name || tool.id}>{tool.name || tool.id}</h2>{tool.name && tool.name !== tool.id && <code title={tool.id}>{tool.id}</code>}</div>
               <Badge variant="outline" className={`tool-access-badge tool-access-${level}`}>
                 {AccessIcon && <AccessIcon aria-hidden="true" />}{accessLabel(level)}
               </Badge>

@@ -515,6 +515,20 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
   const selectionSummary = locale === "zh-CN"
     ? `已选 ${selectedItems.length} 项${hiddenSelectedCount > 0 ? `，其中 ${hiddenSelectedCount} 项不在当前页中（跨页保留选择）` : ""}`
     : `${selectedItems.length} selected${hiddenSelectedCount > 0 ? `, including ${hiddenSelectedCount} outside this page (selection is retained across pages)` : ""}`
+  const scopedStatusCounts = useMemo(() => {
+    const counts = { needs_confirmation: 0, confirmed_pending: 0, stale: 0, published: 0 }
+    for (const item of items) {
+      if (serverFilter !== "__all" && item.server_id !== serverFilter) continue
+      counts[classificationViewStatus(item)] += 1
+    }
+    return counts
+  }, [items, serverFilter])
+  const visibleConfirmableIds = useMemo(
+    () => visibleItems
+      .filter((item) => item.status !== "published" && (item.effective_access !== "unknown" || item.suggested_access !== "unknown"))
+      .map((item) => item.id),
+    [visibleItems],
+  )
   const toast: ToastState = message ? { message, tone: "success" } : null
 
   return (
@@ -540,9 +554,39 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
       <Card className="tool-review-card">
         <div className="tool-review-content flex flex-col gap-3 p-3 md:p-4">
-          {selectedItems.length > 0 && <div role="region" aria-label={c.selectionActions} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/50 px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {([
+                ["needs_confirmation", c.needsConfirmation, scopedStatusCounts.needs_confirmation, "warning"],
+                ["confirmed_pending", c.confirmedPending, scopedStatusCounts.confirmed_pending, "outline"],
+                ["stale", c.stale, scopedStatusCounts.stale, "danger"],
+                ["published", c.published, scopedStatusCounts.published, "success"],
+              ] as const).map(([key, label, count, tone]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setStatusFilter(current => current === key ? "__all" : key)}
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 transition-colors ${statusFilter === key ? "border-primary/40 bg-primary/10 text-foreground" : "border-border/70 bg-muted/30 text-muted-foreground hover:text-foreground"}`}
+                >
+                  <span>{label}</span>
+                  <Badge variant={tone} className="px-1.5 py-0 text-[11px]">{count}</Badge>
+                </button>
+              ))}
+            </div>
+            {visibleConfirmableIds.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => setSelectedIds(current => [...new Set([...current, ...visibleConfirmableIds])])}
+              >
+                {locale === "zh-CN" ? `全选待处理项 (${visibleConfirmableIds.length})` : `Select all actionable (${visibleConfirmableIds.length})`}
+              </Button>
+            )}
+          </div>
+          {selectedItems.length > 0 && <div role="region" aria-label={c.selectionActions} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/25 bg-primary/10 px-3 py-2">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-              <span role="status">{selectionSummary}</span>
+              <span role="status" className="font-medium">{selectionSummary}</span>
               <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])} disabled={busy}>{c.clearSelection}</Button>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -554,7 +598,7 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
           </div>}
           <ListViewport viewport={paging.viewport} label={c.tool}>
             <Table className="tool-review-table">
-              <colgroup>{[40, 300, 136, 120, 96, 160, 176, 144].map((width, index) => <col key={index} style={{ width: index === 1 ? undefined : width }} />)}</colgroup>
+              <colgroup>{[40, 290, 128, 112, 84, 212, 148, 112].map((width, index) => <col key={index} style={{ width: index === 1 ? undefined : width }} />)}</colgroup>
               <TableHeader><TableRow><TableHead className="w-10"><input ref={(node) => { if (node) node.indeterminate = someVisibleSelected }} className="size-4 accent-primary" type="checkbox" aria-label={c.selectVisible} title={c.selectVisible} checked={allVisibleSelected} disabled={busy || selectableVisibleItems.length === 0} onChange={(event) => toggleVisibleSelected(event.target.checked)} /></TableHead><TableHead>{c.tool}</TableHead><TableHead>{c.suggestion}</TableHead><TableHead>{c.effective}</TableHead><TableHead>{c.confidence}</TableHead><TableHead>{c.flags}</TableHead><TableHead>{t("status")}</TableHead><TableHead>{t("actions")}</TableHead></TableRow></TableHeader>
               <TableBody>
                 {visibleItems.length === 0 ? <TableEmptyRow colSpan={8} title={busy ? t("loadingData") : error ? t("error") : query.trim() || serverFilter !== "__all" || statusFilter !== "__all" ? t("noMatchingRecords") : c.noData} /> : paging.items.map((item) => <TableRow key={item.id}>

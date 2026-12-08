@@ -666,21 +666,29 @@ export function McpConfigEditor({ locale, selectedConfigId, savedConfigDigest, v
         onBusyChange={setTrustBusy} onStateChange={setTrustState} onPolicyUpdated={async () => { setChecked(null) }} />}
       {activeTab === "json" && connectionFeedback}
       {activeTab === "form" && manifest ? <div className="manifest-form">
-        <div className="manifest-form-pair">
-          {textField(["id"], c("serverId"), manifest.id, c("serverIdDesc"), Boolean(selectedConfigId))}
-          {textField(["name"], c("name"), manifest.name)}
+        <div className="manifest-group-card">
+          <h3 className="manifest-group-title">{zh ? "基本标识与运行方式" : "Identity & Runtime Mode"}</h3>
+          <div className="manifest-form-pair">
+            {textField(["id"], c("serverId"), manifest.id, c("serverIdDesc"), Boolean(selectedConfigId))}
+            {textField(["name"], c("name"), manifest.name)}
+          </div>
+          <Field id={fieldId("/launch/type")} label={c("runtimeMode")} desc={<><p>{c("runtimeSwitchHint")}</p>{mode === "external_http" && <p>{c("externalManagedHint")}</p>}</>}>
+            {mode === "advanced" ? <p>{c("advancedMode")}</p> : <Radio.Group id={fieldId("/launch/type")} data-manifest-path="/launch/type" aria-label={c("runtimeMode")} aria-describedby={`${fieldId("/launch/type")}-help`} value={mode} disabled={locked || hasPendingEdits} onChange={(event) => {
+              const nextMode = event.target.value as RuntimeMode
+              write(changeRuntimeMode(manifest, nextMode))
+            }} options={[{ value: "managed_stdio", label: c("managedStdio") }, { value: "external_http", label: c("externalHttp") }, { value: "managed_http", label: c("managedHttp") }, { value: "managed_container_stdio", label: c("containerStdio") }]} />}
+            {mode === "advanced" && unsupported(c("runtimeMode"))}
+          </Field>
+          <div className="manifest-form-pair manifest-startup-pair">
+            {toggle(["enabled"], c("enabled"), manifest.enabled, true, c("enabledDesc"))}
+            {(managed || mode === "external_http") && toggle(["auto_start"], c("autoStart"), manifest.auto_start, false, `${mode === "external_http" ? c("externalAutoStartDesc") : managedContainer ? c("containerAutoStartDesc") : c("autoStartDesc")} ${manifest.startup_policy !== "gate_start_v1" ? c("legacyStartup") : ""}`.trim())}
+          </div>
+          <div className="manifest-timeout-row">
+            {numberField(["timeout_seconds"], c("timeoutSeconds"), manifest.timeout_seconds, 1, 30)}
+          </div>
         </div>
-        <Field id={fieldId("/launch/type")} label={c("runtimeMode")} desc={<><p>{c("runtimeSwitchHint")}</p>{mode === "external_http" && <p>{c("externalManagedHint")}</p>}</>}>
-          {mode === "advanced" ? <p>{c("advancedMode")}</p> : <Radio.Group id={fieldId("/launch/type")} data-manifest-path="/launch/type" aria-label={c("runtimeMode")} aria-describedby={`${fieldId("/launch/type")}-help`} value={mode} disabled={locked || hasPendingEdits} onChange={(event) => {
-            const nextMode = event.target.value as RuntimeMode
-            write(changeRuntimeMode(manifest, nextMode))
-          }} options={[{ value: "managed_stdio", label: c("managedStdio") }, { value: "external_http", label: c("externalHttp") }, { value: "managed_http", label: c("managedHttp") }, { value: "managed_container_stdio", label: c("containerStdio") }]} />}
-          {mode === "advanced" && unsupported(c("runtimeMode"))}
-        </Field>
-        <div className="manifest-form-pair manifest-startup-pair">
-          {toggle(["enabled"], c("enabled"), manifest.enabled, true, c("enabledDesc"))}
-          {(managed || mode === "external_http") && toggle(["auto_start"], c("autoStart"), manifest.auto_start, false, `${mode === "external_http" ? c("externalAutoStartDesc") : managedContainer ? c("containerAutoStartDesc") : c("autoStartDesc")} ${manifest.startup_policy !== "gate_start_v1" ? c("legacyStartup") : ""}`.trim())}
-        </div>
+        <div className="manifest-group-card">
+          <h3 className="manifest-group-title">{http ? (zh ? "端点连接与请求鉴权" : "Endpoint & Authentication") : (zh ? "启动与运行参数" : "Launch Configuration")}</h3>
         {managedProcess && <>
           <div className="manifest-form-pair">{textField(["launch", "command"], c("command"), launch.command, c("commandDesc"))}{textField(["launch", "cwd"], c("cwd"), launch.cwd, c("cwdDesc"))}</div>
           {arrayField(["launch", "args"], c("args"), launch.args)}
@@ -703,7 +711,6 @@ export function McpConfigEditor({ locale, selectedConfigId, savedConfigDigest, v
               onBusyChange={setTrustBusy} onStateChange={setTrustState} onPolicyUpdated={async () => { setChecked(null) }} />
           </Field>
         </>}
-        {numberField(["timeout_seconds"], c("timeoutSeconds"), manifest.timeout_seconds, 1, 30)}
         {http && <>
           <McpHttpAuthEditor value={transport.headers} serverId={typeof manifest.id === "string" ? manifest.id : ""}
             endpoint={credentialEndpoint} zh={zh} disabled={locked} credentials={credentials} loading={credentialsLoading}
@@ -717,12 +724,13 @@ export function McpConfigEditor({ locale, selectedConfigId, savedConfigDigest, v
             <div className="manifest-section-content">{mapField(["transport", "headers"], zh ? "HTTP 请求头" : "HTTP headers", transport.headers, true)}<p className="text-xs text-muted-foreground">{zh ? "Content-Type、Accept 与 MCP 协议头由 Gate 生成，无需手动填写。" : "Gate generates Content-Type, Accept and MCP protocol headers; do not enter them manually."}</p></div>
           </details>
         </>}
+        </div>
         {(managed || mode === "external_http") && <>
-          <details className="manifest-section" open={Boolean(policy.enabled) || undefined}>
+          <details className="manifest-section manifest-group-card" open={Boolean(policy.enabled) || undefined}>
             <summary>{mode === "external_http" ? c("reconnectPolicy") : c("restartPolicy")}</summary>
             <div className="manifest-section-content">
               {toggle(["restart_policy", "enabled"], mode === "external_http" ? (zh ? "启用自动重连" : "Enable automatic reconnect") : (zh ? "启用自动重启" : "Enable automatic restart"), policy.enabled, false)}
-              <div className="manifest-form-pair">
+              <div className="manifest-compact-grid">
                 {numberField(["restart_policy", "max_attempts"], c("maxAttempts"), policy.max_attempts, 0, 3)}
                 {numberField(["restart_policy", "delay_seconds"], `${c("delaySeconds")} (s)`, policy.delay_seconds, 0, 5, 0.1)}
                 {numberField(["restart_policy", "backoff_multiplier"], c("backoff"), policy.backoff_multiplier, 1, 2, 0.1)}
@@ -735,7 +743,7 @@ export function McpConfigEditor({ locale, selectedConfigId, savedConfigDigest, v
                 <div className="manifest-form-pair">{arrayField(["restart_policy", "exit_code_allowlist"], c("exitAllowlist"), policy.exit_code_allowlist, true)}{arrayField(["restart_policy", "exit_code_blocklist"], c("exitBlocklist"), policy.exit_code_blocklist, true)}</div>
               </>}
               {toggle(["restart_policy", "health_check", "enabled"], c("healthCheck"), health.enabled, false, c("healthCheckDesc"))}
-              <div className="manifest-form-pair">
+              <div className="manifest-compact-grid">
                 {numberField(["restart_policy", "health_check", "interval_seconds"], `${c("intervalSeconds")} (s)`, health.interval_seconds, 1, 30, 0.1)}
                 {numberField(["restart_policy", "health_check", "timeout_seconds"], `${c("healthTimeoutSeconds")} (s)`, health.timeout_seconds, 1, 10, 0.1)}
                 {numberField(["restart_policy", "health_check", "failure_threshold"], c("failureThreshold"), health.failure_threshold, 1, 3)}
@@ -743,7 +751,7 @@ export function McpConfigEditor({ locale, selectedConfigId, savedConfigDigest, v
             </div>
           </details>
         </>}
-        <details className="manifest-section">
+        <details className="manifest-section manifest-group-card">
           <summary>{zh ? "高级配置" : "Advanced configuration"}{[launch.mounts, launch.resources, launch.toolchain, launch.package, transport.protocol_version, manifest.roots, manifest.user_credentials, manifest.analysis].some(item => item != null && (Array.isArray(item) ? item.length > 0 : typeof item === "object" ? Object.keys(item).length > 0 : true)) && <span className="ml-2 text-xs text-muted-foreground">{zh ? "含 JSON 配置" : "Contains JSON settings"}</span>}</summary>
           <div className="manifest-section-content">
             {http && validationButton}

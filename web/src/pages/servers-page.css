@@ -34,15 +34,15 @@
   line-height: 30px;
 }
 .service-directory-create-actions {
-  display: flex;
-  flex: 1 1 170px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  display: grid;
+  flex: 1 1 100%;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-2);
   min-width: 0;
 }
 .service-directory-create-actions .ant-btn {
-  max-width: 100%;
+  width: 100%;
+  min-width: 0;
 }
 @media (max-width: 767px) {
   .service-directory-create-actions {
