@@ -2,8 +2,43 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { McpAuthorizationEditor, McpPolicyDifference, QuotaFields, QuotaSettings, currentAuthorizationSummary, selectCurrentTools, policyGroups, validQuotas, type McpServerPolicy } from "./mcp-authorization-editor"
 import type { OAuthTool } from "./oauth-api"
+import { OAuthToolPicker } from "./oauth-tool-picker"
+import { ScopeDifference } from "./oauth-scope-difference"
 
 describe("持续 MCP 授权与配额", () => {
+  it("同名服务按映射 ID 授权，用户可写时仍不能突破来源的只读共享", () => {
+    const id = `link-${"a".repeat(32)}`
+    const local: OAuthTool = { id: "local.read", server_id: "local", server_name: "Docs", name: "Read", access: "read", snapshot: "source-snapshot" }
+    const remote: OAuthTool = { ...local, id: "remote.read", server_id: id, origin_node_id: "118", origin_node_name: "Office", max_access: "read" }
+    const groups = policyGroups([local, remote])
+    expect(groups).toHaveLength(2)
+    expect(groups[1]).toMatchObject({ server_id: id, max_access: "read", origin_node_name: "Office" })
+    expect(groups[1]).not.toHaveProperty("snapshot")
+    const policies: McpServerPolicy[] = [{ server_id: id, mode: "continuous", access: "read" }]
+    const html = renderToStaticMarkup(<McpAuthorizationEditor groups={groups} policies={policies} onMode={vi.fn()} onAccess={vi.fn()} canWrite zh />)
+    expect(html).toContain('aria-label="服务来源"')
+    expect(html).toContain("远程 · Office")
+    expect(html).toContain("仅可授予只读")
+    expect(html).toMatch(/<input[^>]*disabled=""[^>]*value="write"/)
+    const preview = renderToStaticMarkup(<McpPolicyDifference groups={groups} before={[]} after={policies} zh={false} />)
+    expect(preview).toContain("Remote · Office")
+    expect(preview).toContain(id)
+    const picker = renderToStaticMarkup(<OAuthToolPicker tools={[local, remote]} selected={[]} zh onChange={vi.fn()} compact />)
+    expect(picker).toContain("远程 · Office")
+    const previous = { ...remote, id: "remote.previous", name: "Previous" }
+    const difference = renderToStaticMarkup(<ScopeDifference before={[previous]} catalog={[remote]} selected={[remote.id]} zh />)
+    expect(difference).toContain("远程 · Office")
+    expect(difference).toContain("remote.previous")
+    expect(difference).toContain("remote.read")
+  })
+  it("互联服务撤回后保留原策略可撤除，不允许给失效映射新增读写授权", () => {
+    const policies: McpServerPolicy[] = [{ server_id: `link-${"b".repeat(32)}`, mode: "continuous", access: "write" }]
+    const html = renderToStaticMarkup(<McpAuthorizationEditor groups={policyGroups([], policies)} policies={policies} onMode={vi.fn()} onAccess={vi.fn()} canWrite zh />)
+    expect(html).toContain("当前不可授权")
+    const radios = [...html.matchAll(/<input\b[^>]*type="radio"[^>]*>/g)].map(match => match[0])
+    expect(radios.find(radio => radio.includes('value="none"'))).not.toContain('disabled=""')
+    for (const value of ["continuous", "selected", "write"]) expect(radios.find(radio => radio.includes(`value="${value}"`))).toContain('disabled=""')
+  })
   it("配额只接受边界内正整数，空白不能静默变成默认值", () => {
     expect(validQuotas(6000, 100)).toBe(true)
     expect(validQuotas(300, 1)).toBe(true)

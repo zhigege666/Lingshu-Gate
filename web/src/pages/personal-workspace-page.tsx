@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Alert, Button, Input, Table } from "antd"
 import { request, queryString } from "@/api/http"
 import { PageHeader } from "@/components/page-shell"
+import { ServiceOriginFilter } from "@/components/service-origin-filter"
+import { isRemoteService, originLabel, serviceLabel, type OriginFilter, type ServiceOrigin } from "@/features/service-origin"
 import { FormDialog } from "@/components/form-dialog"
 import { useRemainingViewport } from "@/components/use-remaining-viewport"
 import { usePageRefresh } from "@/components/page-refresh"
@@ -12,10 +14,15 @@ import type { Locale, TFunction } from "@/i18n"
 import type { ConsoleView } from "@/routing/console-routes"
 import "./personal-workspace-page.css"
 
-export type PersonalWorkspaceViewState = { query: string; page: number; selectedId: string; detailPage: number; scrollTop: number }
+export type PersonalWorkspaceViewState = { origin?: OriginFilter; query: string; page: number; selectedId: string; detailPage: number; scrollTop: number }
 export const initialPersonalWorkspaceView: PersonalWorkspaceViewState = { query: "", page: 1, selectedId: "", detailPage: 1, scrollTop: 0 }
 
-type Service = { id: string; name: string; tool_count: number; read_tool_count: number; write_tool_count: number }
+export function personalServicesPath(query: string, page: number, origin: OriginFilter) {
+  // 来源由服务端在当前用户获准的集合内筛选，避免仅过滤当前分页。
+  return `/v1/me/mcp-servers${queryString({ q: query, offset: (page - 1) * 20, limit: 20, origin: origin === "all" ? undefined : origin })}`
+}
+
+type Service = ServiceOrigin & { id: string; name: string; tool_count: number; read_tool_count: number; write_tool_count: number }
 type ServiceDetail = Service & { tools: Array<{ id: string; name: string; description: string; required_access: string }> }
 export function personalToolAccessLabel(access: string, locale: Locale) {
   if (access === "read") return locale === "zh-CN" ? "只读" : "Read only"
@@ -40,6 +47,7 @@ export function PersonalWorkspacePage(props: PersonalWorkspaceProps) {
 function PersonalResourcesPage({ view, locale, t, onInvoke, viewState = initialPersonalWorkspaceView, onViewStateChange }: PersonalWorkspaceProps) {
   const zh = locale === "zh-CN"
   const [query, setQuery] = useState(viewState.query)
+  const [origin, setOrigin] = useState<OriginFilter>(viewState.origin || "all")
   const [page, setPage] = useState(viewState.page)
   const [services, setServices] = useState<Service[]>([])
   const [audits, setAudits] = useState<Audit[]>([])
@@ -54,7 +62,7 @@ function PersonalResourcesPage({ view, locale, t, onInvoke, viewState = initialP
   const restoreTop = useRef(viewState.scrollTop)
   const notifyView = useRef(onViewStateChange)
   notifyView.current = onViewStateChange
-  useEffect(() => { notifyView.current?.({ query, page, selectedId: selected, detailPage, scrollTop }) }, [query, page, selected, detailPage, scrollTop])
+  useEffect(() => { notifyView.current?.({ query, origin, page, selectedId: selected, detailPage, scrollTop }) }, [query, origin, page, selected, detailPage, scrollTop])
   const [auditSelected, setAuditSelected] = useState("")
   const [auditDetail, setAuditDetail] = useState<InvocationDetail | null>(null)
   const [auditError, setAuditError] = useState("")
@@ -72,7 +80,7 @@ function PersonalResourcesPage({ view, locale, t, onInvoke, viewState = initialP
     setBusy(true); setError("")
     try {
       if (view === "myServers") {
-        const result = await request<{ servers: Service[]; total: number }>(`/v1/me/mcp-servers${queryString({ q: serverQuery, offset: (serverPage - 1) * 20, limit: 20 })}`)
+        const result = await request<{ servers: Service[]; total: number }>(personalServicesPath(serverQuery, serverPage, origin))
         if (revision === generation.current) { setServices(result.servers); setTotal(result.total) }
       } else {
         const result = await request<{ audits: Audit[] }>("/v1/me/invocations?limit=500")
@@ -80,7 +88,7 @@ function PersonalResourcesPage({ view, locale, t, onInvoke, viewState = initialP
       }
     } catch (cause) { if (revision === generation.current) setError(String(cause)) }
     finally { if (revision === generation.current) setBusy(false) }
-  }, [view, serverQuery, serverPage])
+  }, [view, serverQuery, serverPage, origin])
   useEffect(() => { void load(); return () => { generation.current++ } }, [load])
   usePageRefresh(load, busy)
   async function fetchDetail(id: string) {
@@ -98,7 +106,7 @@ function PersonalResourcesPage({ view, locale, t, onInvoke, viewState = initialP
   useEffect(() => {
     const body = tableRegion.current?.querySelector<HTMLElement>(".ant-table-body")
     if (body) body.scrollTop = restoreTop.current
-  }, [services, audits, page, query])
+  }, [services, audits, page, query, origin])
   useEffect(() => {
     auditGeneration.current++
     setAuditSelected(""); setAuditDetail(null); setAuditError("")
@@ -135,17 +143,24 @@ function PersonalResourcesPage({ view, locale, t, onInvoke, viewState = initialP
     {view !== "myConnections" && <PageHeader closeLabel={t("close")} title={title} />}
     {error && <Alert type="error" title={error} action={<Button onClick={() => void load()}>{t("refresh")}</Button>} />}
     {view === "myConnections" ? <ExternalGrantsPage locale={locale} t={t} /> : <>
-      <Input.Search aria-label={zh ? "搜索" : "Search"} placeholder={view === "myServers" ? (zh ? "搜索获准的服务或工具" : "Search authorized services or tools") : (zh ? "搜索已加载的最近500条本人记录" : "Search up to 500 loaded personal records")} value={query} onChange={event => { setQuery(event.target.value); changePage(1) }} allowClear />
+      <div className="flex flex-wrap items-center gap-2">
+        <Input.Search className="min-w-48 flex-1" aria-label={zh ? "搜索" : "Search"} placeholder={view === "myServers" ? (zh ? "搜索获准的服务、工具或节点" : "Search authorized services, tools or nodes") : (zh ? "搜索已加载的最近500条本人记录" : "Search up to 500 loaded personal records")} value={query} onChange={event => { setQuery(event.target.value); changePage(1) }} allowClear />
+        {view === "myServers" && <>
+          <ServiceOriginFilter value={origin} onChange={value => { setOrigin(value); changePage(1) }} zh={zh} />
+          <Button type="text" disabled={!query && origin === "all"} onClick={() => { setQuery(""); setOrigin("all"); changePage(1) }}>{t("resetFilters")}</Button>
+        </>}
+      </div>
       {view === "myServers" && <p className="text-sm text-muted-foreground">{zh ? "仅显示当前账号获准查看的工具所属服务；已配置但没有可见工具的服务不会列在这里。" : "Services with tools visible to your account. Configured services without visible tools are not listed here."}</p>}
-      {view === "myServers" ? <Table locale={{ emptyText: query.trim() ? t("noMatchingRecords") : t("noData") }} className="personal-services-table" rowKey="id" size="small" loading={busy} onScroll={event => { restoreTop.current = event.currentTarget.scrollTop; setScrollTop(event.currentTarget.scrollTop) }} dataSource={error ? [] : services} scroll={{ x: 500, y: "100%" }} pagination={{ current: page, pageSize: 20, total, hideOnSinglePage: true, showSizeChanger: false, onChange: changePage }} columns={[
-        { title: zh ? "服务" : "Service", dataIndex: "name", render: (name: string, item: Service) => <Button type="link" onClick={event => { detailTrigger.current = event.currentTarget; openDetail(item.id) }}>{name}</Button> },
+      {view === "myServers" ? <Table locale={{ emptyText: query.trim() || origin !== "all" ? t("noMatchingRecords") : t("noData") }} className="personal-services-table" rowKey="id" size="small" loading={busy} onScroll={event => { restoreTop.current = event.currentTarget.scrollTop; setScrollTop(event.currentTarget.scrollTop) }} dataSource={error ? [] : services} scroll={{ x: 700, y: "100%" }} pagination={{ current: page, pageSize: 20, total, hideOnSinglePage: true, showSizeChanger: false, onChange: changePage }} columns={[
+        { title: zh ? "服务" : "Service", dataIndex: "name", render: (name: string, item: Service) => <Button type="link" title={serviceLabel(item.id, name, item, zh)} onClick={event => { detailTrigger.current = event.currentTarget; openDetail(item.id) }}>{name}</Button> },
+        { title: zh ? "服务来源" : "Service origin", key: "origin", render: (_, item: Service) => <span className="break-all" title={item.origin_node_id || undefined}>{originLabel(item, item.id, zh)}</span> },
         { title: zh ? "可见工具" : "Visible tools", dataIndex: "tool_count" },
         { title: zh ? "只读" : "Read", dataIndex: "read_tool_count" },
         { title: zh ? "写入" : "Write", dataIndex: "write_tool_count" },
       ]} /> : <>
         <p className="text-sm text-muted-foreground">{zh ? "仅本人的最近记录；最多加载500条，非全量统计。" : "Only your recent records; up to 500 loaded, not an all-time total."}</p>
         <Table locale={{ emptyText: query.trim() ? t("noMatchingRecords") : t("noData") }} rowKey="id" size="small" loading={busy} onScroll={event => { restoreTop.current = event.currentTarget.scrollTop; setScrollTop(event.currentTarget.scrollTop) }} dataSource={error ? [] : filtered} pagination={{ current: page, pageSize: 20, showSizeChanger: false, hideOnSinglePage: true, onChange: changePage }} scroll={{ x: 700, y: "100%" }} columns={[
-          { title: zh ? "时间" : "Time", dataIndex: "created_at", render: (value: string) => formatDateTime(value) }, { title: zh ? "服务" : "Service", dataIndex: "server_id" },
+          { title: zh ? "时间" : "Time", dataIndex: "created_at", render: (value: string) => formatDateTime(value) }, { title: zh ? "服务" : "Service", dataIndex: "server_id", render: (id: string) => serviceLabel(id, null, undefined, zh) },
           { title: zh ? "工具" : "Tool", dataIndex: "tool_id" }, { title: zh ? "授权决定" : "Decision", dataIndex: "decision", render: (value: string) => personalCallLabel(value, locale) }, { title: zh ? "结果" : "Outcome", dataIndex: "outcome", render: (value: string) => personalCallLabel(value, locale) },
           { title: zh ? "操作" : "Actions", key: "detail", fixed: "right", width: 132, render: (_, item: Audit) => <Button onClick={event => { auditTrigger.current = event.currentTarget; void loadAudit(item.id) }}>{zh ? "查看详情" : "Details"}</Button> },
         ]} />
@@ -158,7 +173,9 @@ function PersonalResourcesPage({ view, locale, t, onInvoke, viewState = initialP
         if (target?.isConnected && !target.matches(":disabled") && target.getClientRects().length) target.focus()
         else tableRegion.current?.querySelector<HTMLInputElement>("input")?.focus()
       }}>
-      <p className="mb-3 break-all text-xs text-muted-foreground">{zh ? "服务 ID" : "Service ID"}: {selected}</p>
+      <p className="mb-3 break-all text-xs text-muted-foreground">{originLabel(detail || undefined, selected, zh)} · {zh ? "服务 ID" : "Service ID"}: {selected}
+        {detail && isRemoteService(detail, selected) && detail.origin_server_id && <> · {zh ? "原服务 ID" : "Original service ID"}: {detail.origin_server_id}</>}
+      </p>
       {detailError && <Alert type="error" title={detailError} action={<Button onClick={() => void fetchDetail(selected)}>{t("refresh")}</Button>} />}
       <Table rowKey="id" size="small" loading={!detail && !detailError} dataSource={detail?.tools || []} pagination={{ current: detailPage, pageSize: 20, hideOnSinglePage: true, showSizeChanger: false, onChange: setDetailPage }} scroll={{ x: 420, y: "100%" }} columns={[
         { title: zh ? "工具" : "Tool", dataIndex: "name" }, { title: zh ? "权限" : "Access", dataIndex: "required_access", width: 110, render: (access: string) => <span className="whitespace-nowrap">{personalToolAccessLabel(access, locale)}</span> },

@@ -15,7 +15,7 @@ from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from time import monotonic, perf_counter
-from typing import Any, Iterable
+from typing import TYPE_CHECKING, Any, Iterable
 from uuid import uuid4
 
 from lingshu_gate.auth import AuthPrincipal
@@ -24,6 +24,7 @@ from lingshu_gate.application.request_recovery import RecoveryReceipt, RequestRe
 from lingshu_gate.database import SQLiteDatabase
 from lingshu_gate.domain.mcp_request_outcome import McpRequestTimeout, find_request_timeout
 from lingshu_gate.domain.tool_structure import FrozenToolDefinition
+from lingshu_gate.domain.node_origin import is_linked_server, origin_fields
 from lingshu_gate.domain.oauth_management import (
     MANAGEMENT_READ_TOOLS, MANAGEMENT_TOOL_IDS, management_resource, management_tool_snapshot,
     management_tool_server, management_tool_permissions, HTTP_MANAGEMENT_TOOL_IDS, CREDENTIAL_MANAGEMENT_TOOL_IDS,
@@ -36,6 +37,9 @@ from lingshu_gate.models import ToolDefinition, ToolInvokeResponse
 from lingshu_gate.registry import (ToolDispatchRejectedError, ToolExecutionError, ToolInvocationContext,
                                   ToolNotFoundError, ToolRegistry, mcp_timeout_error, tool_definition_revision)
 from lingshu_gate.user_credential_store import UserCredentialBindingError
+
+if TYPE_CHECKING:
+    from lingshu_gate.application.node_links import NodeLinks
 
 ACCESS_RANK = {"none": 0, "read": 1, "write": 2, "unknown": -1}
 VALID_ACCESS = {"none", "read", "write"}
@@ -197,6 +201,7 @@ class AccessControlStore:
         self._external_windows: dict[str, deque[float]] = {}
         self._external_active: dict[str, int] = {}
         self.mcp_runtime: McpRuntimeManager | None = None
+        self.node_links: NodeLinks | None = None
         self.business_credentials: Any = None
         self.refresh_principal: Callable[[AuthPrincipal], AuthPrincipal] | None = None
         self.argument_policies = ArgumentPolicyStore(database)
@@ -606,12 +611,16 @@ class AccessControlStore:
         if not subject:
             raise ValueError(f"{subject_type} not found: {subject_id}")
         permission_type = self.database.query_one(
-            "SELECT id FROM permission_types WHERE code = ? AND enabled = 1",
+            "SELECT id, base_level FROM permission_types WHERE code = ? AND enabled = 1",
             (permission_type_code,),
         )
         if not permission_type:
             raise ValueError(f"permission type not found or disabled: {permission_type_code}")
         normalized_tool_id = (tool_id or "").strip()
+        if is_linked_server(server_id.strip()) and permission_type["base_level"] != "none":
+            if (self.node_links is None or not self.node_links.can_grant(
+                    server_id.strip(), normalized_tool_id, permission_type["base_level"])):
+                raise ValueError("The remote share does not allow this grant")
         existing = self.database.query_one(
             """
             SELECT id, created_at FROM mcp_resource_grants
@@ -739,6 +748,12 @@ class AccessControlStore:
             fingerprint = _tool_fingerprint(definition)
             key = (server_id, definition.id)
             existing = existing_rows.get(key)
+            if definition.metadata.get("origin_node_id"):
+                # 这里仅映射对端已人工审核、发布并显式共享的分类；资源授权仍由入口单独决定。
+                from lingshu_gate.application.node_imports import mirror_classification
+
+                mirror_classification(connection, definition, fingerprint, existing, now)
+                continue
             if (
                 existing
                 and existing["fingerprint"] == fingerprint
@@ -914,7 +929,8 @@ class AccessControlStore:
         self,
         definitions: Iterable[ToolDefinition],
     ) -> list[dict[str, Any]]:
-        definitions_list = list(definitions)
+        # 远程工具的审核与发布只由来源节点决定，本机不对其重新分析。
+        definitions_list = [item for item in definitions if not item.metadata.get("origin_node_id")]
         self.synchronize_tools(definitions_list)
         return self.list_classifications()
 
@@ -926,6 +942,8 @@ class AccessControlStore:
     ) -> dict[str, Any]:
         """按目标 Server 对账工具事实；只收紧分类，不确认、发布或授予权限。"""
 
+        if is_linked_server(server_id):
+            raise ValueError("Reconcile this service on its source node")
         definitions_list = list(definitions)
         mismatched = sorted(
             definition.id
@@ -1082,6 +1100,8 @@ class AccessControlStore:
         reviewer_id: str,
         note: str = "",
     ) -> dict[str, Any]:
+        if is_linked_server(server_id):
+            raise ValueError("Review this tool on its source node")
         if access not in {"read", "write", "unknown"}:
             raise ValueError("access must be read, write, or unknown")
         row = self.database.query_one(
@@ -1146,6 +1166,8 @@ class AccessControlStore:
             server_id = str(item.get("server_id") or "").strip()
             tool_id = str(item.get("tool_id") or "").strip()
             expected_fingerprint = str(item.get("expected_fingerprint") or "").strip()
+            if is_linked_server(server_id):
+                raise ValueError("Review this tool on its source node")
             if not server_id or not tool_id or not expected_fingerprint:
                 raise ValueError("server_id, tool_id, and expected_fingerprint are required")
             key = (server_id, tool_id)
@@ -1256,7 +1278,7 @@ class AccessControlStore:
         server_id: str | None = None,
         tool_ids: Iterable[str] | None = None,
     ) -> list[dict[str, Any]]:
-        clauses = ["effective_access IN ('read', 'write')"]
+        clauses = ["effective_access IN ('read', 'write')", "source <> 'node_link'"]
         params: list[Any] = []
         if server_id:
             clauses.append("server_id = ?")
@@ -1474,6 +1496,15 @@ class AccessControlStore:
         """发现与调用复用同一策略；调用方只负责准备本次请求的分类及授权数据。"""
 
         server_id = _server_id(definition)
+        if definition.metadata.get("origin_node_id") and (
+            not classification or classification.get("status") != "published"
+            or classification.get("effective_access") != definition.metadata.get("origin_access")
+            or principal.auth_type == "token" and principal.api_token_authorization_mode != "independent"
+        ):
+            # 历史跟随账号的令牌（包括管理员）不可因首次联网而静默新增远端工具。
+            return {"allowed": False, "server_id": server_id, "required_access": "unknown",
+                    "granted_access": "none", "classification_status": (classification or {}).get("status", "missing"),
+                    "reason": "Remote services require a published share and explicit token scope"}
         if (principal.auth_type == "token" and definition.source == "mcp"
                 and principal.api_token_authorization_mode == "independent"):
             # 业务 MCP 独立策略必须先于管理员旁路执行；内置控制工具仍走其原合同。
@@ -1941,7 +1972,8 @@ class AccessControlStore:
                 required_access=decision["required_access"],
                 granted_access=decision["granted_access"],
             )
-        record_payload = RetentionStore(self.database).policy()["payload_mode"] == "redacted"
+        record_payload = (not definition.metadata.get("origin_node_id")
+                          and RetentionStore(self.database).policy()["payload_mode"] == "redacted")
         recorded_input: dict[str, Any] | None = None
         sensitive_inputs = _sensitive_payload_fields(definition, "sensitive_input_fields")
         sensitive_outputs = _sensitive_payload_fields(definition, "sensitive_output_fields")
@@ -2044,7 +2076,14 @@ class AccessControlStore:
             managed_credential_target = (definition.source == "mcp" and self.business_credentials is not None
                 and self.business_credentials.store.is_managed_server(str(definition.metadata.get("server_id") or "")))
             with (nullcontext() if managed_credential_target else dispatch_context or nullcontext()):
-                if definition.source == "mcp" and self.mcp_runtime:
+                if definition.metadata.get("origin_node_id"):
+                    if self.node_links is None or "fileRef" in prepared.arguments:
+                        raise ToolDispatchRejectedError("node_share_denied", "The remote tool is unavailable.")
+                    output = self.node_links.invoke(
+                        definition, principal, correlation_id, prepared.arguments,
+                        guard=check_effective_arguments, started=mark_dispatch_started)
+                    response = ToolInvokeResponse(ok=True, tool_id=tool_id, output=output)
+                elif definition.source == "mcp" and self.mcp_runtime:
                     server_id = str(definition.metadata.get("server_id") or "")
                     tool_name = str(definition.metadata.get("original_tool_name") or "")
                     if not server_id or not tool_name:
@@ -2188,6 +2227,8 @@ class AccessControlStore:
         recorded_output: dict[str, Any] | None = None,
     ) -> None:
         audit_id = str(uuid4())
+        if definition.metadata.get("origin_node_id"):
+            payload = {**payload, **origin_fields(definition.metadata)}
         with self.database.session() as connection:
             connection.execute(
                 """
@@ -2436,6 +2477,7 @@ def _classification_change_requires_review(
 
 def _tool_fingerprint_payload(definition: ToolDefinition) -> dict[str, Any]:
     return {
+        **({"origin_revision": definition.metadata["origin_revision"]} if definition.metadata.get("origin_node_id") else {}),
         "id": definition.id,
         "name": definition.name,
         "description": definition.description,

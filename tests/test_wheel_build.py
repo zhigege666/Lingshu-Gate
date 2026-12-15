@@ -18,10 +18,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from filesystem_fixtures import make_link
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 
-def _project(root: Path) -> Path:
+def _project(root: Path, *, linked_ancestor: str | None = None) -> Path:
     project = root / "project"
     project.mkdir()
     build_requirements = tomllib.loads((REPOSITORY_ROOT / "pyproject.toml").read_text())["build-system"]["requires"]
@@ -48,12 +50,19 @@ def _project(root: Path) -> Path:
     for name in ("__init__.py", "wheel_build.py"):
         shutil.copyfile(REPOSITORY_ROOT / "scripts" / "release" / name, scripts / name)
     shutil.copyfile(REPOSITORY_ROOT / "MANIFEST.in", project / "MANIFEST.in")
+    if linked_ancestor is not None:
+        # 先建受控链接再写样例，避免 Windows 上为移动刚写入的目录争用句柄。
+        link = project / linked_ancestor
+        link.parent.mkdir(parents=True, exist_ok=True)
+        outside = root / "outside"
+        outside.mkdir()
+        make_link(link, outside, directory=True)
     package = project / "src" / "lingshu_gate"
-    package.mkdir(parents=True)
+    package.mkdir(parents=True, exist_ok=True)
     (package / "__init__.py").write_text("")
     for scope, entry in (("console", "index.html"), ("oauth", "oauth.html")):
         static = package / "static" / scope
-        (static / "assets").mkdir(parents=True)
+        (static / "assets").mkdir(parents=True, exist_ok=True)
         (static / entry).write_text("synthetic entry")
         (static / "assets" / "current.js").write_text("synthetic current bundle")
     return project
@@ -171,20 +180,20 @@ def test_source_symlink_refuses_build_without_reading_target(tmp_path: Path) -> 
     assert "synthetic-never-copy" not in result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("relative", ["src", "src/lingshu_gate", "src/lingshu_gate/static"])
+@pytest.mark.parametrize("relative", [
+    "src", "src/lingshu_gate", "src/lingshu_gate/static",
+    "src/lingshu_gate/static/console", "src/lingshu_gate/static/console/assets",
+])
 def test_source_ancestor_symlink_refuses_build(tmp_path: Path, relative: str) -> None:
-    project = _project(tmp_path)
-    original = project / relative
+    project = _project(tmp_path, linked_ancestor=relative)
     outside = tmp_path / "outside"
-    original.rename(outside)
-    try:
-        original.symlink_to(outside, target_is_directory=True)
-    except OSError:
-        pytest.skip("symlinks are not available on this test host")
+    assert (project / relative).samefile(outside)
+    asset = outside / Path("src/lingshu_gate/static/console/assets/current.js").relative_to(relative)
+    assert asset.read_text() == "synthetic current bundle"
     result = _build(project, successful=False)
     assert isinstance(result, subprocess.CompletedProcess)
     assert "Wheel static assets contain a symlink" in result.stderr
-    assert outside.is_dir()
+    assert asset.read_text() == "synthetic current bundle"
 
 
 def test_staging_parent_symlink_refuses_build_and_preserves_target(tmp_path: Path) -> None:
@@ -192,10 +201,7 @@ def test_staging_parent_symlink_refuses_build_and_preserves_target(tmp_path: Pat
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "sentinel").write_text("synthetic preserved")
-    try:
-        (project / "build").symlink_to(outside, target_is_directory=True)
-    except OSError:
-        pytest.skip("symlinks are not available on this test host")
+    make_link(project / "build", outside, directory=True)
     result = _build(project, successful=False)
     assert isinstance(result, subprocess.CompletedProcess)
     assert "Wheel staging requires a regular project build directory" in result.stderr

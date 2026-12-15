@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -14,6 +14,7 @@ from lingshu_gate.access_control import (
     ClassificationConfirmationConflictError,
 )
 from lingshu_gate.auth import AuthPrincipal, AuthStore
+from lingshu_gate.domain.node_origin import origin_fields
 from lingshu_gate.application.tool_classification_catalog import (
     current_classifications,
     current_tool_keys,
@@ -149,7 +150,9 @@ def register_access_routes(
             if server_id == "builtin" or tool.source != "mcp":
                 continue
             item = grouped.setdefault(server_id, {
-                "id": server_id, "name": server_id, "tool_count": 0,
+                "id": server_id, "name": (tool.metadata.get("server_name") or server_id)
+                if tool.metadata.get("origin_node_id") else server_id,
+                "tool_count": 0, **origin_fields(tool.metadata),
                 "read_tool_count": 0, "write_tool_count": 0, "tools": [],
             })
             access = tool.metadata["gate_access"]["required_access"]
@@ -164,14 +167,17 @@ def register_access_routes(
     @app.get("/v1/me/mcp-servers", tags=["personal"])
     def list_personal_servers(
         q: str = Query("", max_length=200),
+        origin: Literal["local", "remote"] | None = None,
         offset: int = Query(0, ge=0),
         limit: int = Query(50, ge=1, le=100),
         principal: AuthPrincipal = Depends(require_viewer),
     ) -> dict[str, Any]:
         needle = q.casefold().strip()
         servers = [item for item in personal_servers(principal)
-                   if not needle or needle in item["name"].casefold()
-                   or any(needle in tool["name"].casefold() for tool in item["tools"])]
+                   if (origin is None or (origin == "remote") == bool(item.get("origin_node_id")))
+                   and (not needle or needle in item["name"].casefold() or needle in item["id"].casefold()
+                        or needle in item.get("origin_node_name", "").casefold()
+                        or any(needle in tool["name"].casefold() for tool in item["tools"]))]
         return {
             "servers": [{key: value for key, value in item.items() if key != "tools"}
                         for item in servers[offset:offset + limit]],
@@ -456,6 +462,8 @@ def register_access_routes(
                     "tool_id": item.id,
                     "tool_name": item.name,
                     "registry_source": item.source,
+                    **({"server_name": item.metadata.get("server_name"), **origin_fields(item.metadata)}
+                       if item.metadata.get("origin_node_id") else {}),
                     "classification": classifications.get(
                         (str(item.metadata.get("server_id") or item.source or "builtin"), item.id),
                         {},
@@ -804,16 +812,20 @@ def _with_registry_origins(
     """Project live origins without changing stored recommendation sources or policy."""
 
     origins: dict[tuple[str, str], set[str]] = {}
+    nodes: dict[tuple[str, str], dict[str, str]] = {}
     for definition in definitions:
         server_id = definition.metadata.get("server_id")
         # Match the classification store's server-key normalization.
         server_id = server_id.strip() if isinstance(server_id, str) and server_id.strip() else definition.source or "builtin"
         origins.setdefault((server_id, definition.id), set()).add(definition.source)
+        if definition.metadata.get("origin_node_id"):
+            nodes[server_id, definition.id] = origin_fields(definition.metadata)
     result = []
     for classification in classifications:
         sources = origins.get((classification["server_id"], classification["tool_id"]), set())
         source = next(iter(sources)) if len(sources) == 1 else None
-        result.append({**classification, "registry_source": source})
+        node = nodes.get((classification["server_id"], classification["tool_id"]), {}) if source == "mcp" else {}
+        result.append({**classification, "registry_source": source, **node})
     return result
 
 

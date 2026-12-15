@@ -20,6 +20,7 @@ from pydantic import Field, model_validator
 from lingshu_gate.network_settings import GitHostRule, NetworkSelection, PROFILE_ID, StrictModel, validate_endpoint
 from lingshu_gate.project_uploads import MAX_EXTRACTED_BYTES, MAX_FILES, MAX_ZIP_BYTES, _validated_zip_member
 from lingshu_gate.registry import ToolExecutionError
+from lingshu_gate.safe_files import is_reparse_point, open_regular_file
 
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 SENSITIVE_PARTS = {".env", ".netrc", ".git-credentials", "id_rsa", "id_ed25519", "credentials.json", "credential.key", ".ssh", ".aws", ".git", ".npmrc", ".yarnrc", ".yarnrc.yml", "pip.conf", ".pypirc"}
@@ -189,21 +190,27 @@ def verify_git_snapshot(upload: dict[str, Any]) -> None:
     actual: set[str] = set()
     total = 0
     try:
+        root_info = root.lstat()
+        if not stat.S_ISDIR(root_info.st_mode) or is_reparse_point(root_info):
+            raise ValueError
         for path in root.rglob("*"):
-            if time.monotonic() > deadline or path.is_symlink():
+            info = path.lstat()
+            if time.monotonic() > deadline or stat.S_ISLNK(info.st_mode) or is_reparse_point(info):
                 raise ValueError
-            if path.is_dir():
+            if stat.S_ISDIR(info.st_mode):
                 continue
             relative = path.relative_to(root).as_posix()
             entry = expected.get(relative)
-            if not path.is_file() or entry is None or path.stat().st_size != entry["size_bytes"]:
+            if not stat.S_ISREG(info.st_mode) or entry is None or info.st_size != entry["size_bytes"]:
                 raise ValueError
             actual.add(relative)
             total += entry["size_bytes"]
             if len(actual) > MAX_FILES or total > MAX_EXTRACTED_BYTES:
                 raise ValueError
             digest = hashlib.sha256()
-            with path.open("rb") as reader:
+            with open_regular_file(path, maximum=entry["size_bytes"]) as (reader, opened):
+                if opened.st_size != entry["size_bytes"]:
+                    raise ValueError
                 while chunk := reader.read(1024 * 1024):
                     if time.monotonic() > deadline:
                         raise ValueError

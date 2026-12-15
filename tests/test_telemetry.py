@@ -27,6 +27,7 @@ from lingshu_gate.auth import AuthPrincipal
 from lingshu_gate.database import SQLiteDatabase
 from lingshu_gate.interfaces.control_api.telemetry_routes import register_telemetry_routes
 from lingshu_gate.mcp_http_client import McpProtocolError
+from lingshu_gate.service_io import private_write
 from lingshu_gate.telemetry import CAPACITY, TelemetryService, exception_outcome, phase, valid_correlation
 from lingshu_gate.telemetry_config import TelemetryConfig
 from lingshu_gate.telemetry_http import TelemetryMiddleware
@@ -154,8 +155,7 @@ def test_disabled_sdk_reports_unavailable_without_exporter(monkeypatch, value):
 
 def test_real_otlp_parent_privacy_fixed_resource_and_no_ambient_destination(tmp_path, monkeypatch, caplog):
     private = tmp_path / "collector-token"
-    private.write_text("synthetic-export-token")
-    private.chmod(0o600)
+    private_write(private, b"synthetic-export-token")
     for name, value in {
         "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1", "NO_PROXY": "",
         "OTEL_EXPORTER_OTLP_HEADERS": "Authorization=ambient-private-canary",

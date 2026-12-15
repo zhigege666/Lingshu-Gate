@@ -135,6 +135,10 @@ class FakeResponse:
 
 def fake_connection(monkeypatch, response, *, entered=None, release=None, close_releases=True):
     calls = []
+    if entered is not None:
+        # 慢响应头场景只阻塞 getresponse，提前加载系统证书以免先耗尽 30 毫秒的测试预算。
+        context = external_jwt.ssl.create_default_context()
+        monkeypatch.setattr(external_jwt.ssl, "create_default_context", lambda: context)
     class Connection:
         sock = None
         def __init__(self, host, port, **kwargs):

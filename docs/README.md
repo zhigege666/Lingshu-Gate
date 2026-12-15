@@ -24,6 +24,7 @@ This documentation describes the current Gate product boundary. English is autho
 | [On-demand integration validation](on-demand-integration-validation.md) | Exact test checkpoints, physical/group measurements and native worker evidence |
 | [Gate feature integration candidate](gate-feature-integration.md) | OAuth/catalog/groups/Native provenance, a3b57f7 frontend checks, fresh ed34c5a wheel/Linux package acceptance and inherited backend evidence |
 | [MCP groups](mcp-groups.md) | Logical groups, explicit instances, administrator management and contract partitions |
+| [Node links](node-links.md) | Pair independent Gate nodes, select routes and delegate individual MCP services |
 | [MCP group routing adapter](mcp-group-routing-contract.md) | Internal interface for the on-demand directory and connection-bound instance sessions |
 | [Project delivery](project-delivery.md) | Upload/build/deploy/start workflow, `gate_*` tools, and bundled Delivery Skill |
 | [External MCP configuration](external-mcp-configuration.md) | Administrator offline plan/apply/status/cancel for existing HTTP MCPs; development addition |

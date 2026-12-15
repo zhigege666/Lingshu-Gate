@@ -355,9 +355,11 @@ def _safe_extract(zip_path: Path, target: Path) -> None:
 
 
 def _validated_zip_member(info: zipfile.ZipInfo) -> tuple[tuple[str, ...], str]:
-    raw_name = info.filename
+    # ZipInfo 在 Windows 会先改写反斜杠，也会截断空字符，必须检查原始名称。
+    raw_name = info.orig_filename
     if (
         not raw_name
+        or raw_name != info.filename
         or "\\" in raw_name
         or "//" in raw_name
         or raw_name.startswith("/")

@@ -1,4 +1,5 @@
 import { queryString, request } from "@/api/http"
+import type { ServiceOrigin } from "@/features/service-origin"
 
 export type Credential = {
   id: string
@@ -100,7 +101,8 @@ export type ResourceGrantSaveRequest = {
   expires_at?: string | null
 }
 
-export type AccessResource = {
+export type AccessResource = ServiceOrigin & {
+  server_name?: string | null
   registry_source?: string
   server_id: string
   tool_id: string
@@ -109,7 +111,7 @@ export type AccessResource = {
   classification_status: "pending" | "published" | "stale" | "missing"
 }
 
-export type ToolClassification = {
+export type ToolClassification = ServiceOrigin & {
   id: string
   server_id: string
   tool_id: string

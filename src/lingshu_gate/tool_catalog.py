@@ -26,6 +26,7 @@ from lingshu_gate.application.schema_validation import validate_arguments as _va
 from lingshu_gate.observability_store import ObservabilityStore
 from lingshu_gate.domain.mcp_group_routing import GroupToolCall, GroupToolSelection
 from lingshu_gate.domain.mcp_groups import McpGroupError
+from lingshu_gate.domain.node_origin import origin_fields
 from lingshu_gate.models import ToolDefinition, ToolInvokeResponse
 from lingshu_gate.protocol.tool_namespace import public_tool_name, reserved_preference_name
 from lingshu_gate.ports.catalog_target import CatalogTarget, CatalogTargetResolver
@@ -60,6 +61,7 @@ class CatalogSearch(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     query: str = Field(default="", max_length=256)
     instance_id: str | None = Field(default=None, min_length=1, max_length=256)
+    origin_node_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     group_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     tool_ref: str | None = Field(default=None, min_length=1, max_length=512)
     limit: int = Field(default=20, ge=1, le=100)
@@ -169,9 +171,13 @@ class ToolCatalog:
                         if definition is None:
                             connection.execute("DELETE FROM gate_tool_catalog WHERE tool_ref=?", (tool_ref,))
                             continue
-                        policy = {key: definition.metadata[key] for key in
+                        policy: dict[str, Any] = {key: definition.metadata[key] for key in
                                   ("required_control_permission", "classification_control_plane", "group_management_control_plane")
                                   if key in definition.metadata}
+                        if definition.metadata.get("origin_node_id"):
+                            policy.update(origin_fields(definition.metadata))
+                            policy["server_name"] = definition.metadata["server_name"]
+                            policy["origin_access"] = definition.metadata["origin_access"]
                         connection.execute("""
                             INSERT INTO gate_tool_catalog
                                 (tool_ref,instance_id,name,description,source,permission,policy_json,schema_revision)
@@ -233,7 +239,7 @@ class ToolCatalog:
 
     def visible_groups(self, principal: AuthPrincipal, request: CatalogSearch) -> dict[str, Any]:
         """A bounded visible directory for business users, without management access."""
-        if request.limit > 20 or request.group_id or request.tool_ref or request.instance_id:
+        if request.limit > 20 or request.group_id or request.tool_ref or request.instance_id or request.origin_node_id:
             raise _reject("catalog_parameters_invalid", "Select at most twenty group summaries per page.")
         generation, epoch = self.synchronize(), self._epoch()
         router = self._groups()
@@ -294,6 +300,8 @@ class ToolCatalog:
         if request.query.strip() and not terms:
             raise _reject("catalog_query_invalid", "Use at least one keyword.")
         if request.group_id is not None:
+            if request.origin_node_id:
+                raise _reject("catalog_parameters_invalid", "Select a group or a source node.")
             router = self._groups()
             marker = router.directory_revision(request.group_id)
             binding = self._binding(principal, request, kind + _json(marker), generation, epoch)
@@ -319,6 +327,9 @@ class ToolCatalog:
         if request.instance_id:
             where.append("c.instance_id=?")
             parameters.append(request.instance_id)
+        if request.origin_node_id:
+            where.append("json_extract(c.policy_json,'$.origin_node_id')=?")
+            parameters.append(request.origin_node_id)
         where.append("gate_catalog_allowed(c.tool_ref,c.instance_id,c.source,c.permission,c.policy_json,p.effective_access,p.status)=1")
         # MATERIALIZED makes authorization happen before ordering and pagination.
         # Ranking uses local lexical fields; hidden FTS document frequencies never
@@ -327,9 +338,9 @@ class ToolCatalog:
             SELECT c.* FROM gate_tool_catalog c LEFT JOIN mcp_tool_classifications p
             ON p.server_id=c.instance_id AND p.tool_id=c.tool_ref WHERE """ + " AND ".join(where) + ") "
         if instances:
-            query += "SELECT DISTINCT instance_id FROM allowed ORDER BY instance_id LIMIT ? OFFSET ?"
+            query += "SELECT instance_id,min(policy_json) AS policy_json FROM allowed GROUP BY instance_id ORDER BY instance_id LIMIT ? OFFSET ?"
         else:
-            query += """SELECT tool_ref,instance_id,name,description,schema_revision FROM allowed
+            query += """SELECT tool_ref,instance_id,name,description,schema_revision,policy_json FROM allowed
                 ORDER BY CASE WHEN lower(name)=? OR lower(tool_ref)=? THEN 0
                     WHEN instr(lower(name),?)=1 THEN 1 ELSE 2 END,tool_ref LIMIT ? OFFSET ?"""
             parameters.extend([request.query.casefold()] * 3)
@@ -338,8 +349,15 @@ class ToolCatalog:
             connection.execute("BEGIN")
             connection.create_function("gate_catalog_allowed", 7, self.access.catalog_authorizer(connection, principal))
             rows = connection.execute(query, tuple(parameters)).fetchall()
-        items = ([{"instance_id": row["instance_id"], "group_id": None} for row in rows]
-                 if instances else [dict(row) for row in rows])
+        items = []
+        for row in rows:
+            item = dict(row)
+            # 只投影通过资源授权的来源信息；目录索引中的控制权限不能作为返回字段泄露。
+            origin = origin_fields(json.loads(item.pop("policy_json")))
+            origin.pop("max_access", None)
+            if instances:
+                item["group_id"] = None
+            items.append({**item, **origin})
         output = self._page(items, request, kind, offset, binding)
         if generation != self._generation or epoch != self._epoch():
             raise _reject("catalog_changed", "Catalog or permissions changed during search.")
@@ -394,6 +412,9 @@ class ToolCatalog:
                   "schema_revision": revision, "name": definition.name,
                   "description": definition.description,
                   "input_schema": definition.input_schema if definition.input_schema is not None else {"type": "object"}}
+        if definition.metadata.get("origin_node_id"):
+            output.update(origin_fields(definition.metadata))
+            output.pop("max_access", None)
         if request.tool_ref.startswith("mcp-group:"):
             output.update({key: described[key] for key in ("group_id", "group_type", "group_name", "instance_name")})
         output_schema = definition.metadata.get("outputSchema", definition.metadata.get("output_schema"))

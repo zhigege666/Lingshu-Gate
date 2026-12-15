@@ -18,6 +18,8 @@ import { builtinOriginBadge, grantOriginName } from "@/features/tool-origin"
 import { useConfirm } from "@/components/confirm-dialog"
 import { PageHeader, PageToolbar } from "@/components/page-shell"
 import { FilterRadio } from "@/components/filter-radio"
+import { ServiceOriginFilter } from "@/components/service-origin-filter"
+import { isRemoteService, matchesOrigin, originLabel, originSearch, serviceLabel, type OriginFilter } from "@/features/service-origin"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -140,8 +142,20 @@ export function resourceGrantSavePayload(form: ResourceGrantSaveRequest, scope: 
   return { ...identity, permission_type_code: form.permission_type_code, expires_at: unchangedExpiry ? original.expires_at || null : form.expires_at ? new Date(form.expires_at).toISOString() : null }
 }
 
+// 整服务以共享上限为准。指定工具还需要当前已发布的分类，已撤回的共享仅允许撤销。
+export function grantAccessLimit(serverId: string, server?: AccessResource, toolId?: string | null, tool?: AccessResource): PermissionType["base_level"] {
+  if (!isRemoteService(server, serverId)) return "write"
+  if (!server?.max_access) return "none"
+  if (!toolId) return server.max_access
+  if (!tool || tool.classification_status !== "published" || tool.classification === "unknown") return "none"
+  if (tool.classification === "write" && server.max_access === "read") return "none"
+  return tool.classification
+}
+
 export function AccessGrantsPage({ locale, t }: { locale: Locale; t: TFunction }) {
   const c = copy[locale]
+  const zh = locale === "zh-CN"
+  const [origin, setOrigin] = useState<OriginFilter>("all")
   const [users, setUsers] = useState<AccessUser[]>([])
   const [roles, setRoles] = useState<AccessRole[]>([])
   const [permissionTypes, setPermissionTypes] = useState<PermissionType[]>([])
@@ -170,15 +184,24 @@ export function AccessGrantsPage({ locale, t }: { locale: Locale; t: TFunction }
   const { confirm, confirmDialog } = useConfirm(t)
 
   const closeEditor = useDraftCloseGuard({ dirty: JSON.stringify({ form, scope }) !== baseline.current, pending: busy, locale, confirm, onClose: () => { setEditorOpen(false); setFormError(null) } })
-  const servers = useMemo(() => [...new Set(resources.map((resource) => resource.server_id))].sort(), [resources])
+  const serverResources = useMemo(() => new Map(resources.map(resource => [resource.server_id, resource])), [resources])
+  const servers = useMemo(() => [...serverResources.keys()].sort(), [serverResources])
+  const showOrigin = origin !== "all" || servers.some(id => isRemoteService(serverResources.get(id), id)) || grants.some(grant => isRemoteService(undefined, grant.server_id))
+  function serverLabel(id: string) {
+    const resource = serverResources.get(id)
+    return serviceLabel(id, grantOriginName(resources, id, null, locale) || resource?.server_name, resource, zh)
+  }
   const serverTools = useMemo(() => resources.filter((resource) => resource.server_id === form.server_id), [form.server_id, resources])
   const visibleGrants = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    if (!needle) return grants
-    return grants.filter((grant) => `${subjectLabel(grant, users, roles)} ${grant.server_id} ${grant.tool_id || ""} ${grant.permission_type_name}`.toLowerCase().includes(needle))
-  }, [grants, query, roles, users])
+    return grants.filter(grant => {
+      const server = serverResources.get(grant.server_id)
+      if (!matchesOrigin(origin, server, grant.server_id)) return false
+      return !needle || `${subjectLabel(grant, users, roles)} ${grant.server_id} ${server?.server_name || ""} ${originSearch(server)} ${grant.tool_id || ""} ${grant.permission_type_name}`.toLowerCase().includes(needle)
+    })
+  }, [grants, query, roles, users, origin, serverResources])
 
-  const paging = useListPage(visibleGrants, query)
+  const paging = useListPage(visibleGrants, `${origin}:${query}`)
 
   usePageRefresh(load, busy || editorOpen)
   useEffect(() => { void load() }, [])
@@ -206,7 +229,7 @@ export function AccessGrantsPage({ locale, t }: { locale: Locale; t: TFunction }
   }
 
   async function save() {
-    if (busy || saving.current || !form.subject_id || !form.server_id || (scope === "tool" && !form.tool_id)) return
+    if (busy || saving.current || exceedsLimit || !form.subject_id || !form.server_id || (scope === "tool" && !form.tool_id)) return
     saving.current = true
     setBusy(true)
     setFormError(null)
@@ -225,7 +248,7 @@ export function AccessGrantsPage({ locale, t }: { locale: Locale; t: TFunction }
 
   async function remove(grant: ResourceGrant) {
     if (busy || saving.current) return
-    if (!(await confirm({ title: c.deleteGrant, description: `${subjectLabel(grant, users, roles)} · ${grant.server_id}/${grant.tool_id || "*"}`, destructive: true }))) return
+    if (!(await confirm({ title: c.deleteGrant, description: `${subjectLabel(grant, users, roles)} · ${serverLabel(grant.server_id)}/${grant.tool_id || "*"}`, destructive: true }))) return
     setBusy(true)
     setError(null)
     try {
@@ -249,7 +272,7 @@ export function AccessGrantsPage({ locale, t }: { locale: Locale; t: TFunction }
     editorReturnFocus.current = createTrigger.current
     setEditingGrant(null)
     setFormError(null)
-    const draft: ResourceGrantSaveRequest = { subject_type: "user", subject_id: users[0]?.id || "", server_id: resources[0]?.server_id || "", tool_id: null, permission_type_code: "read", expires_at: null }
+    const draft: ResourceGrantSaveRequest = { subject_type: "user", subject_id: users[0]?.id || "", server_id: resources.find(item => matchesOrigin(origin, item, item.server_id))?.server_id || "", tool_id: null, permission_type_code: "read", expires_at: null }
     baseline.current = JSON.stringify({ form: draft, scope: "server" })
     setForm(draft)
     setScope("server")
@@ -272,7 +295,11 @@ export function AccessGrantsPage({ locale, t }: { locale: Locale; t: TFunction }
   const subjectOptions = form.subject_type === "user"
     ? users.map((user) => ({ id: user.id, label: user.display_name ? `${user.display_name} (@${user.username})` : `@${user.username}` }))
     : roles.map((role) => ({ id: role.id, label: `${role.name} (${role.code})` }))
-  const selectedResource = resources.find((resource) => resource.server_id === form.server_id && resource.tool_id === form.tool_id)
+  const selectedResource = serverTools.find(resource => resource.tool_id === form.tool_id)
+  const limit = grantAccessLimit(form.server_id, serverResources.get(form.server_id), scope === "tool" ? form.tool_id : null, selectedResource)
+  const exceeds = (level: PermissionType["base_level"]) => level !== "none" && (limit === "none" || (limit === "read" && level === "write"))
+  const selectedType = permissionTypes.find(item => item.code === form.permission_type_code)
+  const exceedsLimit = limit !== "write" && (!selectedType || exceeds(selectedType.base_level))
 
   return (
     <div className="flex flex-col gap-4">
@@ -282,26 +309,32 @@ export function AccessGrantsPage({ locale, t }: { locale: Locale; t: TFunction }
         description={c.description}
         helpLabel={t("pageHelp")}
         helpContent={<><ol className="list-inside list-decimal space-y-1">{[c.step1, c.step2, c.step3, c.step4].map(step => <li key={step}>{step}</li>)}</ol><p>{c.unknownWarning}</p></>}
-        toolbar={<PageToolbar query={query} onQueryChange={setQuery} placeholder={c.search} resultCount={visibleGrants.length} resultLabel={c.grants} clearLabel={t("clearSearch")} />}
+        toolbar={<PageToolbar query={query} onQueryChange={setQuery} placeholder={c.search} resultCount={visibleGrants.length} resultLabel={c.grants} clearLabel={t("clearSearch")}
+          resetFilters={showOrigin ? { label: t("resetFilters"), disabled: !query && origin === "all", onReset: () => { setQuery(""); setOrigin("all") } } : undefined}>
+          {showOrigin && <ServiceOriginFilter value={origin} onChange={setOrigin} zh={zh} />}
+        </PageToolbar>}
         actions={<Button ref={createTrigger} onClick={openCreate} disabled={busy}><Plus />{c.newGrant}</Button>}
       />
       {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription><Button variant="outline" size="sm" className="mt-2" disabled={busy} onClick={() => void load()}>{t("refresh")}</Button></Alert>}
       <FormDialog dirty={JSON.stringify({ form, scope }) !== baseline.current} open={editorOpen} onClose={() => void closeEditor()} title={editingGrant ? c.editGrant : c.newGrant} description={editingGrant ? c.editHint : c.description} closeLabel={t("close")} pending={busy} error={formError}
         onCloseAutoFocus={event => { event.preventDefault(); (editorReturnFocus.current?.isConnected ? editorReturnFocus.current : createTrigger.current)?.focus() }}
-        footer={<><Button variant="outline" onClick={() => void closeEditor()} disabled={busy}>{t("cancel")}</Button><Button type="submit" form="resource-grant-editor" disabled={busy || !form.subject_id || !form.server_id || (scope === "tool" && !form.tool_id)}><Save />{c.saveGrant}</Button></>}>
+        footer={<><Button variant="outline" onClick={() => void closeEditor()} disabled={busy}>{t("cancel")}</Button><Button type="submit" form="resource-grant-editor" disabled={busy || exceedsLimit || !form.subject_id || !form.server_id || (scope === "tool" && !form.tool_id)}><Save />{c.saveGrant}</Button></>}>
         <form id="resource-grant-editor" className="flex flex-col gap-4" onSubmit={event => { event.preventDefault(); void save() }}>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label={c.subjectType} id="grant-subjectType"><FilterRadio id="grant-subjectType" hideLabel label={c.subjectType} disabled={busy || Boolean(editingGrant)} value={form.subject_type} onChange={value => changeSubjectType(value as "user" | "role")} options={[{ value: "user", label: c.user }, { value: "role", label: c.role }]} /></Field>
               <Field label={c.subject} id="grant-subject">{editingGrant ? <Input id="grant-subject" readOnly value={subjectLabel(editingGrant, users, roles)} /> : <Select disabled={busy} value={form.subject_id} onValueChange={(subject_id) => setForm((current) => ({ ...current, subject_id }))}><SelectTrigger id="grant-subject"><SelectValue placeholder={c.selectSubject} /></SelectTrigger><SelectContent>{subjectOptions.map((subject) => <SelectItem key={subject.id} value={subject.id}>{subject.label}</SelectItem>)}</SelectContent></Select>}</Field>
             </div>
-            <Field label={c.server} id="grant-server">{editingGrant ? <Input id="grant-server" readOnly value={form.server_id} /> : <Select disabled={busy} value={form.server_id} onValueChange={changeServer}><SelectTrigger id="grant-server"><SelectValue placeholder={c.selectServer} /></SelectTrigger><SelectContent>{servers.map((server) => <SelectItem key={server} value={server}>{grantOriginName(resources, server, null, locale) || server} · {server}</SelectItem>)}</SelectContent></Select>}</Field>
+            <Field label={c.server} id="grant-server">{editingGrant ? <Input id="grant-server" readOnly value={serverLabel(form.server_id)} /> : <Select disabled={busy} value={form.server_id} onValueChange={changeServer}><SelectTrigger id="grant-server"><SelectValue placeholder={c.selectServer} /></SelectTrigger><SelectContent>{servers.map((server) => <SelectItem key={server} value={server}>{serverLabel(server)}</SelectItem>)}</SelectContent></Select>}</Field>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label={c.scope} id="grant-scope"><FilterRadio id="grant-scope" hideLabel label={c.scope} disabled={busy || Boolean(editingGrant)} value={scope} onChange={value => { setScope(value as "server" | "tool"); if (value === "tool" && !form.tool_id) setForm(current => ({ ...current, tool_id: serverTools[0]?.tool_id || null })) }} options={[{ value: "server", label: c.wholeServer }, { value: "tool", label: c.singleTool }]} /></Field>
               {scope === "tool" && <Field label={c.tool} id="grant-tool">{editingGrant ? <Input id="grant-tool" readOnly value={form.tool_id || ""} /> : <Select disabled={busy} value={form.tool_id || ""} onValueChange={(tool_id) => setForm((current) => ({ ...current, tool_id }))}><SelectTrigger id="grant-tool"><SelectValue placeholder={c.selectTool} /></SelectTrigger><SelectContent>{serverTools.map((resource) => <SelectItem key={resource.tool_id} value={resource.tool_id}>{resource.tool_name} · {resource.tool_id}</SelectItem>)}</SelectContent></Select>}</Field>}
             </div>
             {scope === "server" && <p className="text-xs text-muted-foreground">{c.wholeServerHint}</p>}
             {scope === "tool" && selectedResource && <div className="flex items-center justify-between rounded-lg border bg-muted/30 p-3 text-sm"><span>{c.classification}</span><div className="flex gap-2"><AccessBadge level={selectedResource.classification} labels={c} /><Badge variant="outline">{classificationStatusLabel(selectedResource.classification_status, c)}</Badge></div></div>}
-            <Field label={c.permissionType} id="grant-permissionType"><Select disabled={busy} value={form.permission_type_code} onValueChange={(permission_type_code) => setForm((current) => ({ ...current, permission_type_code }))}><SelectTrigger id="grant-permissionType"><SelectValue /></SelectTrigger><SelectContent>{permissionTypes.map((item) => <SelectItem key={item.id} value={item.code}>{permissionTypeLabel(item, c)}</SelectItem>)}</SelectContent></Select></Field>
+            <Field label={c.permissionType} id="grant-permissionType"><Select disabled={busy} value={form.permission_type_code} onValueChange={(permission_type_code) => setForm((current) => ({ ...current, permission_type_code }))}><SelectTrigger id="grant-permissionType"><SelectValue /></SelectTrigger><SelectContent>{permissionTypes.map((item) => <SelectItem key={item.id} value={item.code} disabled={exceeds(item.base_level)}>{permissionTypeLabel(item, c)}</SelectItem>)}</SelectContent></Select></Field>
+            {limit !== "write" && <p role={exceedsLimit ? "alert" : "note"} className="text-xs text-muted-foreground">{limit === "read"
+              ? zh ? "此远程资源最多可授予只读权限。" : "This remote resource allows read grants only."
+              : zh ? "此远程资源已不可用，仅可取消授权。" : "This remote resource is unavailable. You can only revoke access."}</p>}
             <Field label={c.expiresAt} id="grant-expiresAt"><Input id="grant-expiresAt" disabled={busy} type="datetime-local" step="1" value={form.expires_at || ""} onChange={(event) => setForm((current) => ({ ...current, expires_at: event.target.value || null }))} /><div className="text-xs text-muted-foreground">{form.expires_at ? formatDateTime(form.expires_at) : c.neverExpires}</div></Field>
             <Alert><AlertDescription>{c.unknownWarning}</AlertDescription></Alert>
         </form>
@@ -314,9 +347,16 @@ export function AccessGrantsPage({ locale, t }: { locale: Locale; t: TFunction }
             <Table>
                 <TableHeader><TableRow><TableHead>{c.subject}</TableHead><TableHead>{c.server}</TableHead><TableHead>{c.scope}</TableHead><TableHead>{c.permissionType}</TableHead><TableHead>{c.expiresAt}</TableHead><TableHead>{t("actions")}</TableHead></TableRow></TableHeader>
                 <TableBody>
-                  {visibleGrants.length === 0 ? <TableEmptyRow colSpan={6} title={busy ? t("loadingData") : error ? t("error") : query.trim() ? t("noMatchingRecords") : c.noGrants} /> : paging.items.map((grant) => <TableRow key={grant.id}>
+                  {visibleGrants.length === 0 ? <TableEmptyRow colSpan={6} title={busy ? t("loadingData") : error ? t("error") : query.trim() || origin !== "all" ? t("noMatchingRecords") : c.noGrants} /> : paging.items.map((grant) => <TableRow key={grant.id}>
                     <TableCell><div className="font-medium">{subjectLabel(grant, users, roles)}</div><div className="text-xs text-muted-foreground">{c[grant.subject_type]}</div></TableCell>
-                    <TableCell><div className="font-medium">{grantOriginName(resources, grant.server_id, grant.tool_id, locale) || grant.server_id}</div>{grantOriginName(resources, grant.server_id, grant.tool_id, locale) && <div className="flex items-center gap-2"><Badge variant="outline">{builtinOriginBadge(locale)}</Badge><code className="text-xs text-muted-foreground">{grant.server_id}</code></div>}</TableCell>
+                    <TableCell>
+                      <div className="font-medium">{grantOriginName(resources, grant.server_id, grant.tool_id, locale) || serverResources.get(grant.server_id)?.server_name || grant.server_id}</div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {grantOriginName(resources, grant.server_id, grant.tool_id, locale) ? <Badge variant="outline">{builtinOriginBadge(locale)}</Badge>
+                          : showOrigin && <Badge variant="outline">{originLabel(serverResources.get(grant.server_id), grant.server_id, zh)}</Badge>}
+                        {(grantOriginName(resources, grant.server_id, grant.tool_id, locale) || serverResources.get(grant.server_id)?.server_name) && <code className="break-all text-xs text-muted-foreground">{grant.server_id}</code>}
+                      </div>
+                    </TableCell>
                     <TableCell><div className="max-w-72 truncate" title={grant.tool_id || c.wholeServer}>{grant.tool_id || c.wholeServer}</div></TableCell>
                     <TableCell><AccessBadge level={grant.base_level} labels={c} /><div className="mt-1 text-xs text-muted-foreground">{grant.permission_type_name}</div></TableCell>
                     <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{grant.expires_at ? formatDateTime(grant.expires_at) : c.neverExpires}</TableCell>

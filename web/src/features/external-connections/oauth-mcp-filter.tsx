@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react"
 import { Button, Radio, Select } from "antd"
+import { isRemoteService, originLabel, originSearch, serviceLabel, serviceOrigin, type ServiceOrigin } from "@/features/service-origin"
 import { oauthError, oauthRequest, type OAuthScopeCatalog, type OAuthScopeGroup } from "./oauth-api"
 
-type Choice = { id: string; name?: string | null }
+type Choice = ServiceOrigin & { id: string; name?: string | null }
 /** Radix's document capture runs before the selector's React Escape handler. */
 export function preventOAuthMcpPopupDismiss(event: { target: EventTarget | null; preventDefault: () => void }) {
   if (event.target instanceof Element && event.target.closest('[data-oauth-mcp-popup="open"]')) event.preventDefault()
@@ -34,7 +35,7 @@ export function OAuthMcpFilter({ choices, remote, value, onChange, disabled, zh 
     try {
       const result = await oauthRequest<OAuthScopeCatalog>(`/v1/auth/oauth/grants/${remote.grantId}/scope-catalog?${params}`)
       if (current !== generation.current) return
-      const next = (result.items as OAuthScopeGroup[]).map(group => ({ id: group.server_id, name: group.server_name }))
+      const next = (result.items as OAuthScopeGroup[]).map(group => ({ id: group.server_id, name: group.server_name, ...serviceOrigin(group) }))
       setGroups(previous => nextCursor ? [...previous, ...next] : next); setCursor(result.next_cursor)
     } catch (cause) { if (current === generation.current) { retryCursor.current = nextCursor; setError(oauthError(cause, zh)) } }
     finally { if (current === generation.current) setLoading(false) }
@@ -43,7 +44,18 @@ export function OAuthMcpFilter({ choices, remote, value, onChange, disabled, zh 
     if (remote && remote.count <= 4) void load("")
   }, [remote?.grantId, remote?.revision, remote?.count])
   const items = choices || groups
-  const labels = items.map(item => item.name || item.id)
+  function shortName(item: Choice) {
+    const name = item.name || item.id
+    return isRemoteService(item, item.id) ? `${originLabel(item, item.id, zh)} · ${name}` : name
+  }
+  function serviceOption(item: Choice) {
+    const remoteLabel = isRemoteService(item, item.id) ? serviceLabel(item.id, item.name, item, zh) : ""
+    return {
+      value: item.id, label: remoteLabel || item.id, name: remoteLabel || item.name || "",
+      searchText: `${item.name || ""} ${item.id} ${originSearch(item)}`,
+    }
+  }
+  const labels = items.map(shortName)
   const shortLabels = labels.every(label => label.length <= 24) && new Set(labels).size === labels.length
   const short = choices ? choices.length <= 4 && shortLabels : Boolean(remote && remote.count <= 4 && items.length === remote.count && shortLabels)
   const label = zh ? "按 MCP 筛选" : "Filter by MCP"
@@ -79,11 +91,11 @@ export function OAuthMcpFilter({ choices, remote, value, onChange, disabled, zh 
     }
   }
   function loadFromAction(nextCursor?: string) { focusFilter(); void load(query, nextCursor) }
-  if (short) return <Radio.Group className="oauth-mcp-chips" aria-label={label} value={value} disabled={disabled} onChange={event => onChange(event.target.value)} optionType="button" options={[{ value: "", label: zh ? "全部 MCP" : "All MCPs" }, ...items.map(item => ({ value: item.id, label: item.name || item.id, title: item.id }))]} />
+  if (short) return <Radio.Group className="oauth-mcp-chips" aria-label={label} value={value} disabled={disabled} onChange={event => onChange(event.target.value)} optionType="button" options={[{ value: "", label: zh ? "全部 MCP" : "All MCPs" }, ...items.map(item => ({ value: item.id, label: shortName(item), title: item.id }))]} />
   return <div className="oauth-mcp-selector" ref={selector} data-oauth-mcp-popup={opened ? "open" : undefined} onKeyDownCapture={onFilterKeyDown}><span id={keyboardHelp} className="sr-only">{zh ? "方向键选择 MCP；Tab 进入加载或重试操作；Escape 关闭列表。" : "Use arrow keys to choose an MCP, Tab for load or retry actions, and Escape to close the list."}</span><Select aria-label={label} aria-describedby={remote ? keyboardHelp : undefined} showSearch={{ filterOption: !remote ? (input, option) => String(option?.searchText || "").toLowerCase().includes(input.toLowerCase()) : false, onSearch: text => { setQuery(text); if (remote) void load(text) } }} value={value} disabled={disabled} loading={loading} open={opened}
     getPopupContainer={(trigger: HTMLElement) => trigger.closest<HTMLElement>('[role="dialog"]') || trigger.parentElement!}
     onOpenChange={next => { setOpened(next); if (next && !opened && remote) { setQuery(""); void load("") } }} onChange={id => onChange(id)}
-    options={[{ value: "", label: zh ? "全部 MCP" : "All MCPs", searchText: "", name: "" }, ...(value && !items.some(item => item.id === value) ? [{ value, label: value, searchText: value, name: "" }] : []), ...items.map(item => ({ value: item.id, label: item.id, searchText: `${item.name || ""} ${item.id}`, name: item.name || "" }))]}
+    options={[{ value: "", label: zh ? "全部 MCP" : "All MCPs", searchText: "", name: "" }, ...(value && !items.some(item => item.id === value) ? [{ value, label: value, searchText: value, name: "" }] : []), ...items.map(serviceOption)]}
     optionRender={option => <span title={option.data.name || undefined}>{option.label}</span>}
     popupRender={menu => <>{menu}{(error || cursor) && <div ref={actions} role="group" data-oauth-mcp-popup={opened ? "open" : undefined} aria-label={zh ? "MCP 目录操作" : "MCP catalog actions"} onKeyDownCapture={onActionKeyDown} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget) && !selector.current?.contains(event.relatedTarget)) setOpened(false) }}>{error && <div className="oauth-selector-feedback" role="alert">{error}<Button size="small" disabled={loading} onMouseDown={event => event.preventDefault()} onClick={() => loadFromAction(retryCursor.current)}>{zh ? "重试" : "Retry"}</Button></div>}{cursor && <Button className="oauth-selector-more" type="text" disabled={loading} onMouseDown={event => event.preventDefault()} onClick={() => loadFromAction(cursor)}>{zh ? "加载更多 MCP" : "Load more MCPs"}</Button>}</div>}</>} /></div>
 }

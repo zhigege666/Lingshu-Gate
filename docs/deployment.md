@@ -196,6 +196,8 @@ A single unhealthy downstream server should not make the entire gateway unready.
 
 Back up `data` and `config` as one consistent, encrypted unit. Workspace backup policy depends on the managed projects.
 
+With [Node links](node-links.md) enabled, back up and restore each Gate's database and `data_dir/node-identity.key` together. Preserve `0600` on POSIX. On Windows, use an ACL to restrict access to the Gate service account. Block access to paired peers during restoration tests so two active Gates cannot present the same identity.
+
 For SQLite deployments:
 
 1. stop Gate cleanly;

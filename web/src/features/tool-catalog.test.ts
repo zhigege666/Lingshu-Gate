@@ -14,6 +14,15 @@ const servers = [{ id: "docs-prod", name: "Document service" }, { id: "docs-test
 const defaults = { query: "", service: "all", access: "all" as const }
 
 describe("tool catalog", () => {
+  it("非运维用户可按来源和节点名筛选同名 MCP，内置工具不属于远端", () => {
+    const id = `link-${"b".repeat(32)}`
+    const remote = tool("remote.read", id, "read", { metadata: { server_id: id, server_name: "Document service", origin_node_id: "node-118", origin_node_name: "Office" } })
+    const catalog = [...tools, remote]
+    expect(filterTools(catalog, [], { ...defaults, origin: "remote" })).toEqual([remote])
+    expect(filterTools(catalog, [], { ...defaults, origin: "local" })).toEqual(tools)
+    expect(filterTools(catalog, [], { ...defaults, query: "office" })).toEqual([remote])
+    expect(toolServiceOptions(catalog, []).find(item => item.id === id)).toMatchObject({ name: "Document service", count: 1, origin_node_id: "node-118" })
+  })
   it("distinguishes same-name deployments and keeps deployed services with no visible tools", () => {
     expect(toolServiceOptions(tools, servers)).toEqual([
       { value: "server:docs-prod", id: "docs-prod", name: "Document service", count: 1 },

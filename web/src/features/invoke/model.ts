@@ -1,5 +1,7 @@
 import type { McpServer, ToolDefinition } from "@/api/client"
-import type { InvokeCopy } from "./copy"
+import type { Locale } from "@/i18n"
+import { isRemoteService, serviceLabel, serviceOrigin } from "@/features/service-origin"
+import { invokeCopy, type InvokeCopy } from "./copy"
 import { changeArgument, createArgumentExample, parseArguments, schemaFields, validateArguments, valueAt } from "./schema"
 import { pathFor, pointerFor, type ValidationIssue } from "@/lib/validation"
 
@@ -9,17 +11,23 @@ export function toolServiceKey(tool: ToolDefinition): string {
 }
 export const draftKey = (tool: ToolDefinition) => JSON.stringify([toolServiceKey(tool),tool.id])
 export type ServiceOption = { key:string;label:string;id:string;tools:ToolDefinition[] }
-export function serviceOptions(tools: ToolDefinition[],servers: McpServer[],c: InvokeCopy): ServiceOption[] {
+export function serviceOptions(tools: ToolDefinition[],servers: McpServer[],locale: Locale): ServiceOption[] {
+  const c = invokeCopy(locale)
+  const zh = locale === "zh-CN"
   const groups=new Map<string,ServiceOption>()
   for (const server of servers) {
     const key=JSON.stringify(["mcp",server.id])
-    groups.set(key,{key,label:server.name && server.name !== server.id ? `${server.name} · ${server.id}` : server.id,id:server.id,tools:[]})
+    const label = isRemoteService(server, server.id) ? serviceLabel(server.id, server.name, server, zh)
+      : server.name && server.name !== server.id ? `${server.name} · ${server.id}` : server.id
+    groups.set(key,{key,label,id:server.id,tools:[]})
   }
   for (const tool of tools) {
     const key=toolServiceKey(tool)
     if (!groups.has(key)) {
       const id=typeof tool.metadata.server_id === "string" ? tool.metadata.server_id : tool.source
-      const label=tool.source === "builtin" ? c.builtin : tool.source === "mcp" && !tool.metadata.server_id ? c.unknownService : id
+      const origin = serviceOrigin(tool.metadata)
+      const label = tool.source === "builtin" ? c.builtin : tool.source === "mcp" && !tool.metadata.server_id ? c.unknownService
+        : isRemoteService(origin, id) ? serviceLabel(id, typeof tool.metadata.server_name === "string" ? tool.metadata.server_name : null, origin, zh) : id
       groups.set(key,{key,label,id,tools:[]})
     }
     groups.get(key)!.tools.push(tool)

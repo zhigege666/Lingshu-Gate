@@ -960,6 +960,13 @@ class McpRuntimeManager:
             with runtime.lock:
                 return runtime.to_response()
 
+    def local_share_manifest(self, server_id: str) -> McpServerManifest | None:
+        """只在进程内核对当前运行目标，调用前在同一实例执行锁内重复检查。"""
+        runtime = self._servers.get(server_id)
+        if runtime is None or runtime.state != McpServerState.RUNNING or runtime.client is None:
+            return None
+        return runtime.manifest
+
     def get_manifest_digest(self, server_id: str) -> str:
         """返回 Runtime 当前实际使用的 Manifest 摘要。"""
 

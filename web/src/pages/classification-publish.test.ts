@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import type { ToolClassification } from "@/api/client"
-import { publishedSelectionIds, publishClassificationBatches } from "./tool-classifications-page"
+import { canReviewClassification, publishedSelectionIds, publishClassificationBatches } from "./tool-classifications-page"
 
 function classification(id: string, serverId = "service-a"): ToolClassification {
   return {
@@ -15,6 +15,18 @@ function classification(id: string, serverId = "service-a"): ToolClassification 
 const published = (item: ToolClassification): ToolClassification => ({ ...item, status: "published" })
 
 describe("classification publication recovery", () => {
+  it("批量操作只能提交本地审核，互联服务和已撤回的映射均只读", async () => {
+    const local = classification("local")
+    const remote = { ...classification("remote", "node-service"), origin_node_id: "118", source: "node_link" }
+    const offline = classification("offline", `link-${"d".repeat(32)}`)
+    expect(canReviewClassification(local)).toBe(true)
+    expect(canReviewClassification(remote)).toBe(false)
+    expect(canReviewClassification(offline)).toBe(false)
+    const publish = vi.fn().mockResolvedValue({ classifications: [published(local)] })
+    const result = await publishClassificationBatches([remote, local, offline], publish)
+    expect(publish.mock.calls).toEqual([[{ server_id: local.server_id, tool_ids: [local.tool_id] }]])
+    expect(result.published).toEqual([published(local)])
+  })
   it("keeps confirmed work and stops after a later service fails without counting unrelated records", async () => {
     const selected = [classification("a"), classification("b"), classification("c", "service-b"), classification("d", "service-c")]
     const publish = vi.fn()

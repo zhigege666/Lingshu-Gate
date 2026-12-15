@@ -196,6 +196,8 @@ docker run --rm --network none --read-only --user 10001:10001 \
 
 把 Data 和 Config 作为一致的加密整体备份。Workspace 按被管理项目的策略备份。
 
+启用[节点互联](node-links.md)后，每台 Gate 的数据库和 `data_dir/node-identity.key` 必须成对备份和恢复。POSIX 请保留密钥权限 `0600`，Windows 请使用 ACL 将访问限定为运行 Gate 的账号。隔离恢复时先断开与已配对节点的网络，避免两个运行中的 Gate 持有同一身份。
+
 SQLite 部署应：
 
 1. 干净停止 Gate；

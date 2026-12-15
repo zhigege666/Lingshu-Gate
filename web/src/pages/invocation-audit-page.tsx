@@ -1,4 +1,7 @@
 import { FilterRadio } from "@/components/filter-radio"
+import { ServiceOriginFilter } from "@/components/service-origin-filter"
+import { auditOrigin } from "@/features/observability/audit-origin"
+import { serviceLabel, type OriginFilter } from "@/features/service-origin"
 import { auditSafety } from "@/features/observability/audit-safety"
 import "./invocation-audit-page.css"
 import { InvocationContent } from "@/components/invocation-content"
@@ -111,6 +114,8 @@ const copy = {
 
 export function InvocationAuditPage({ locale, t, canReadPayload = false }: { locale: Locale; t: TFunction; canReadPayload?: boolean }) {
   const c = copy[locale]
+  const zh = locale === "zh-CN"
+  const [origin, setOrigin] = useState<OriginFilter>("all")
   const [audits, setAudits] = useState<InvocationAudit[]>([])
   const [query, setQuery] = useState("")
   const [decision, setDecision] = useState("__all")
@@ -125,17 +130,23 @@ export function InvocationAuditPage({ locale, t, canReadPayload = false }: { loc
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const nodes = useMemo(() => new Map(audits.map(item => [item.id, auditOrigin(item, zh)])), [audits, zh])
+  const showOrigin = origin !== "all" || [...nodes.values()].some(item => item.remote)
+  const selectedNodes = selected && auditOrigin(selected, zh)
   const visibleAudits = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    if (!needle) return audits
-    return audits.filter((item) => `${item.username} ${item.user_id} ${item.server_id} ${item.tool_id} ${item.correlation_id}`.toLowerCase().includes(needle))
-  }, [audits, query])
+    return audits.filter(item => {
+      const node = nodes.get(item.id)
+      if (origin !== "all" && node?.remote !== (origin === "remote")) return false
+      return !needle || `${item.username} ${item.user_id} ${item.server_id} ${item.tool_id} ${item.correlation_id} ${node?.search || ""}`.toLowerCase().includes(needle)
+    })
+  }, [audits, query, nodes, origin])
   const toolOptions = useMemo(
     () => filterOptions.tools.filter((item) => serverId === "__all" || item.server_id === serverId),
     [filterOptions.tools, serverId],
   )
 
-  const paging = useListPage(visibleAudits, JSON.stringify([query, applied]))
+  const paging = useListPage(visibleAudits, JSON.stringify([query, origin, applied]))
 
   usePageRefresh(() => load(applied), busy)
   useEffect(() => { void load(applied) }, [])
@@ -195,6 +206,7 @@ export function InvocationAuditPage({ locale, t, canReadPayload = false }: { loc
         helpLabel={t("pageHelp")}
         helpContent={<p>{c.filterHint}</p>}
         toolbar={<PageToolbar query={query} onQueryChange={setQuery} placeholder={c.search} resultCount={visibleAudits.length} resultLabel={c.title} clearLabel={t("clearSearch")}>
+          {showOrigin && <ServiceOriginFilter value={origin} onChange={setOrigin} zh={zh} disabled={busy} />}
           <FilterRadio label={c.decision} value={decision} disabled={busy} onChange={value => { setDecision(value); void load({ ...applied, decision: value }) }} options={[{ value: "__all", label: t("all") }, { value: "allow", label: c.allow }, { value: "deny", label: c.deny }]} />
           <FilterRadio label={c.outcome} value={outcome} disabled={busy} onChange={value => { setOutcome(value); void load({ ...applied, outcome: value }) }} options={[{ value: "__all", label: t("all") }, { value: "success", label: c.success }, { value: "error", label: c.error }, { value: "not_invoked", label: c.not_invoked }]} />
         </PageToolbar>}
@@ -203,7 +215,7 @@ export function InvocationAuditPage({ locale, t, canReadPayload = false }: { loc
           { label: c.deny, value: denyCount, tone: denyCount ? "danger" : "default" },
           { label: c.error, value: errorCount, tone: errorCount ? "warning" : "default" },
         ]}
-        actions={<><Button variant="outline" disabled={busy} onClick={() => { const defaults = { userId: "__all", serverId: "__all", toolId: "__all", decision: "__all", outcome: "__all" }; setQuery(""); setUserId(defaults.userId); setServerId(defaults.serverId); setToolId(defaults.toolId); setDecision(defaults.decision); setOutcome(defaults.outcome); void load(defaults) }}>{t("resetConditions")}</Button><Button onClick={() => void load()} disabled={busy}>{t("applyFilters")}</Button></>}
+        actions={<><Button variant="outline" disabled={busy} onClick={() => { const defaults = { userId: "__all", serverId: "__all", toolId: "__all", decision: "__all", outcome: "__all" }; setQuery(""); setOrigin("all"); setUserId(defaults.userId); setServerId(defaults.serverId); setToolId(defaults.toolId); setDecision(defaults.decision); setOutcome(defaults.outcome); void load(defaults) }}>{t("resetConditions")}</Button><Button onClick={() => void load()} disabled={busy}>{t("applyFilters")}</Button></>}
       />
       <QueryStatus t={t} pendingChanges={querySignature({ userId, serverId, toolId, decision, outcome }) !== querySignature(applied)} lastLoadedAt={lastLoadedAt} summary={Object.entries(applied).filter(([, value]) => value !== "__all").map(([key, value]) => `${c[key as keyof typeof c] || key}: ${value}`).join(" · ") || `${t("all")} · ${t("limit")}: 300`} />
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
@@ -213,7 +225,7 @@ export function InvocationAuditPage({ locale, t, canReadPayload = false }: { loc
             <summary className="cursor-pointer text-xs font-medium text-muted-foreground">{t("advancedFilters")} ({advancedFilters.length}){advancedFilters.length > 0 && <span className="ml-2 break-words font-normal">{advancedFilters.join(" · ")}</span>}</summary>
             <div className="mt-3 grid gap-3 md:grid-cols-3">
               <FilterField label={c.userId}><Select value={userId} onValueChange={setUserId}><SelectTrigger aria-label={c.userId}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__all">{c.allUsers}</SelectItem>{filterOptions.users.map((user) => <SelectItem key={user.id} value={user.id}>{user.username} · {user.id}</SelectItem>)}</SelectContent></Select></FilterField>
-              <FilterField label={c.serverId}><Select value={serverId} onValueChange={changeServer}><SelectTrigger aria-label={c.serverId}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__all">{c.allServers}</SelectItem>{filterOptions.servers.map((server) => <SelectItem key={server} value={server}>{server}</SelectItem>)}</SelectContent></Select></FilterField>
+              <FilterField label={c.serverId}><Select value={serverId} onValueChange={changeServer}><SelectTrigger aria-label={c.serverId}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__all">{c.allServers}</SelectItem>{filterOptions.servers.map((server) => <SelectItem key={server} value={server}>{serviceLabel(server, null, undefined, zh)}</SelectItem>)}</SelectContent></Select></FilterField>
               <FilterField label={c.toolId}><Select value={toolId} onValueChange={changeTool}><SelectTrigger aria-label={c.toolId}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__all">{c.allTools}</SelectItem>{toolOptions.map((tool) => <SelectItem key={`${tool.server_id}:${tool.tool_id}`} value={tool.tool_id}>{tool.tool_id}{serverId === "__all" ? ` · ${tool.server_id}` : ""}</SelectItem>)}</SelectContent></Select></FilterField>
             </div>
           </details>
@@ -222,10 +234,10 @@ export function InvocationAuditPage({ locale, t, canReadPayload = false }: { loc
             <Table>
               <TableHeader><TableRow><TableHead>{c.time}</TableHead><TableHead>{c.actor}</TableHead><TableHead>{c.resource}</TableHead><TableHead>{c.access}</TableHead><TableHead>{c.decision}</TableHead><TableHead>{c.outcome}</TableHead><TableHead className="whitespace-nowrap">{c.duration}</TableHead></TableRow></TableHeader>
               <TableBody>
-                {visibleAudits.length === 0 ? <TableEmptyRow colSpan={7} title={busy ? t("loadingData") : error ? t("notLoaded") : query.trim() ? t("noCurrentMatches") : Object.values(applied).some(value => value !== "__all") ? t("noAppliedMatches") : c.noData} /> : paging.items.map((item) => <TableRow key={item.id} className="cursor-pointer" onClick={() => setSelected(item)}>
+                {visibleAudits.length === 0 ? <TableEmptyRow colSpan={7} title={busy ? t("loadingData") : error ? t("notLoaded") : query.trim() || origin !== "all" ? t("noCurrentMatches") : Object.values(applied).some(value => value !== "__all") ? t("noAppliedMatches") : c.noData} /> : paging.items.map((item) => <TableRow key={item.id} className="cursor-pointer" onClick={() => setSelected(item)}>
                   <TableCell className="whitespace-nowrap text-xs">{formatDateTime(item.created_at)}</TableCell>
-                  <TableCell><div className="font-medium">{item.username}</div><div className="text-xs text-muted-foreground">{item.auth_type}{item.api_token_id ? ` · ${item.api_token_id.slice(0, 8)}` : ""}</div></TableCell>
-                  <TableCell><button type="button" className="text-left font-medium underline underline-offset-4 focus-visible:outline focus-visible:outline-2" onClick={e => { e.stopPropagation(); setSelected(item) }}>{item.tool_id}</button><div className="text-xs text-muted-foreground">{item.server_id}</div></TableCell>
+                  <TableCell><div className="font-medium">{item.username}</div>{nodes.get(item.id)?.caller && <div className="break-all text-xs">{zh ? "调用节点" : "Calling node"} · {nodes.get(item.id)?.caller}</div>}<div className="text-xs text-muted-foreground">{item.auth_type}{item.api_token_id ? ` · ${item.api_token_id.slice(0, 8)}` : ""}</div></TableCell>
+                  <TableCell><button type="button" className="text-left font-medium underline underline-offset-4 focus-visible:outline focus-visible:outline-2" onClick={e => { e.stopPropagation(); setSelected(item) }}>{item.tool_id}</button><div className="break-all text-xs text-muted-foreground">{nodes.get(item.id)?.service}</div></TableCell>
                   <TableCell><div className="flex flex-col gap-1 text-xs"><span>{c.required}: <AccessBadge access={item.required_access} labels={c} /></span><span>{c.granted}: <AccessBadge access={item.granted_access} labels={c} /></span></div></TableCell>
                   <TableCell><Badge variant={item.decision === "allow" ? "success" : "danger"}>{item.decision === "allow" ? <ShieldCheck /> : <ShieldX />}{c[item.decision]}</Badge></TableCell>
                   <TableCell>{auditSafety(item) === "inconsistent" ? <Badge variant="danger">{c.inconsistent}</Badge> : <OutcomeBadge outcome={item.outcome} labels={c} />}</TableCell>
@@ -252,7 +264,8 @@ export function InvocationAuditPage({ locale, t, canReadPayload = false }: { loc
             <div className="audit-detail-grid">
               <Detail label={c.actor} value={selected?.username} />
               <Detail label={c.time} value={selected ? formatDateTime(selected.created_at) : ""} />
-              <Detail label={c.resource} value={selected ? `${selected.server_id} / ${selected.tool_id}` : ""} />
+              <Detail label={c.resource} value={selected ? `${selectedNodes?.service} / ${selected.tool_id}` : ""} />
+              {selectedNodes?.caller && <Detail label={zh ? "调用节点和用户" : "Calling node and user"} value={selectedNodes.caller} />}
               <Detail label={c.duration} value={selected?.duration_ms == null ? "—" : `${selected.duration_ms} ms`} />
               <Detail label={c.required} value={selected ? accessLabel(selected.required_access, c) : ""} />
               <Detail label={c.granted} value={selected ? accessLabel(selected.granted_access, c) : ""} />

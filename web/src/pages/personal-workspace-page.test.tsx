@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import type { AuthUser } from "@/components/auth-gate"
-import { PersonalWorkspacePage, initialPersonalWorkspaceView, personalToolAccessLabel, personalCallLabel } from "@/pages/personal-workspace-page"
+import { PersonalWorkspacePage, initialPersonalWorkspaceView, personalServicesPath, personalToolAccessLabel, personalCallLabel } from "@/pages/personal-workspace-page"
 import { translate, type TFunction } from "@/i18n"
 
 vi.mock("@/components/auth-gate", () => ({
@@ -20,6 +20,15 @@ const t: TFunction = key => translate("en-US", key)
 const props = { locale: "en-US" as const, t, onNavigate: () => {}, onInvoke: () => {} }
 
 describe("personal workspace presentation", () => {
+  it("我的 MCP 同时恢复来源筛选与分页，默认请求兼容旧目录", () => {
+    expect(personalServicesPath("", 1, "all")).toBe("/v1/me/mcp-servers?offset=0&limit=20")
+    expect(personalServicesPath("node 118", 3, "remote")).toBe("/v1/me/mcp-servers?q=node+118&offset=40&limit=20&origin=remote")
+    const html = renderToStaticMarkup(<PersonalWorkspacePage {...props} view="myServers" viewState={{ ...initialPersonalWorkspaceView, origin: "remote" }} />)
+    expect(html).toContain('aria-label="Service origin"')
+    expect(html).toMatch(/<input[^>]+checked=""[^>]+value="remote"/)
+    const audit = renderToStaticMarkup(<PersonalWorkspacePage {...props} view="myInvocations" />)
+    expect(audit).not.toContain('aria-label="Service origin"')
+  })
   it("localizes recorded decisions and outcomes without changing unknown values", () => {
     expect(personalCallLabel("allow", "zh-CN")).toBe("允许")
     expect(personalCallLabel("deny", "en-US")).toBe("Denied")

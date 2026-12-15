@@ -13,6 +13,7 @@ from lingshu_gate.application.health import HealthService
 from lingshu_gate.auth import AuthStore
 from lingshu_gate.config import Settings
 from lingshu_gate.interfaces.control_api import meta_routes
+from filesystem_fixtures import make_link
 
 
 @pytest.fixture
@@ -198,7 +199,7 @@ def test_symlink_outside_console_tree_is_not_served(entry, tmp_path, asset):
     outside.write_text("synthetic outside marker", encoding="utf-8")
     target = console / asset
     target.unlink()
-    target.symlink_to(outside)
+    make_link(target, outside)
     path = "/" if asset == "index.html" else "/" + asset
     response = client.get(path, headers={"Accept": "text/html"})
     assert response.status_code == 404
@@ -211,7 +212,7 @@ def test_console_directory_symlink_cannot_move_the_serving_boundary(entry, tmp_p
     outside.mkdir()
     (outside / "index.html").write_text("synthetic outside marker", encoding="utf-8")
     console.rename(console.with_name("saved-console"))
-    console.symlink_to(outside, target_is_directory=True)
+    make_link(console, outside, directory=True)
     response = client.get("/", headers={"Accept": "text/html"})
     assert response.status_code == 404
     assert "synthetic outside marker" not in response.text
@@ -220,7 +221,7 @@ def test_console_directory_symlink_cannot_move_the_serving_boundary(entry, tmp_p
 def test_symlink_loop_fails_without_exposing_a_local_path(entry):
     client, console = entry
     loop = console / "assets" / "loop.js"
-    loop.symlink_to(loop.name)
+    make_link(loop, loop.name)
     response = client.get("/assets/loop.js")
     assert response.status_code == 404
     assert str(console) not in response.text

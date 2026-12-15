@@ -32,6 +32,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from lingshu_gate.access_control import AccessControlStore
 from lingshu_gate.auth import AuthPrincipal, AuthStore, hash_secret
+from lingshu_gate.domain.node_origin import is_linked_server, origin_fields
 from lingshu_gate.application.console_session_security import live_console_session, session_binding, session_binding_matches
 from lingshu_gate.domain.oauth_management import (
     BUSINESS_SCOPES, MANAGEMENT_SCOPES, MANAGEMENT_TOOL_IDS, MANAGEMENT_READ_TOOLS,
@@ -486,7 +487,7 @@ class OAuthServer:
             result[tool.id] = {"id": tool.id, "name": tool.name, "server_id": str(server_id),
                                "server_name": tool.metadata["server_name"].strip()
                                if isinstance(tool.metadata.get("server_name"), str) and tool.metadata["server_name"].strip() else None,
-                               "access": access, "snapshot": snapshot}
+                               "access": access, "snapshot": snapshot, **origin_fields(tool.metadata)}
         if len(result) > MAX_TOOLS:
             raise OAuthError("tool_catalog_limit", 409)
         return result
@@ -655,6 +656,11 @@ class OAuthServer:
             required = {"tools.read"} if policy["access"] == "read" else {"tools.read", "tools.invoke"}
             if not required <= ceiling:
                 raise OAuthError("grant_scope_insufficient", 409)
+            if is_linked_server(policy["server_id"]) and (
+                self.access.node_links is None or not self.access.node_links.can_grant(
+                    policy["server_id"], "", policy["access"])
+            ):
+                raise OAuthError("server_scope_exceeds_node_share", 409)
             permission = self.access._effective_access_map(connection, principal, [(policy["server_id"], "")])[(policy["server_id"], "")]
             if permission not in {"read", "write"}:
                 if current_catalog is None:
@@ -799,7 +805,8 @@ class OAuthServer:
             servers: dict[str, dict[str, Any]] = {}
             for item in catalog.values():
                 group = servers.setdefault(item["server_id"], {"server_id": item["server_id"],
-                    "server_name": item["server_name"], "tool_count": 0, "read_count": 0, "write_count": 0})
+                    "server_name": item["server_name"], "tool_count": 0, "read_count": 0, "write_count": 0,
+                    **origin_fields(item)})
                 group["tool_count"] += 1
                 group[item["access"] + "_count"] += 1
             for policy in grant["server_policies"]:

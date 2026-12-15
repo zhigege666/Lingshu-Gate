@@ -547,6 +547,11 @@ def _gateway_tools(
             "inputSchema": definition.input_schema or {"type": "object", "properties": {}},
             "annotations": _tool_annotations(definition),
         }
+        if definition.metadata.get("origin_node_id"):
+            # 直接发现也要能辨别同名工具的来源，不向客户端返回节点地址和内部配对信息。
+            payload["title"] = (f"{definition.metadata['origin_node_name']} / "
+                                f"{definition.metadata['origin_server_id']} · {definition.name}")
+            payload["annotations"]["idempotentHint"] = False
         output_schema = definition.metadata.get("outputSchema", definition.metadata.get("output_schema"))
         if isinstance(output_schema, dict):
             payload["outputSchema"] = output_schema

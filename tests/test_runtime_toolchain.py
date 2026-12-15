@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -24,6 +25,7 @@ from lingshu_gate.mcp_manifest import LaunchConfig, McpServerManifest
 from lingshu_gate.mcp_manifest_validation import _check_launch, validate_mcp_manifest
 from lingshu_gate.mcp_stdio_client import StdioMcpClient
 from lingshu_gate.observability_store import ObservabilityStore
+from filesystem_fixtures import make_link
 from lingshu_gate.runtime_toolchain import MAX_VERSION_BYTES, NO_TOOL_DOWNLOADS, RuntimeToolchainError, _read_version, inspect_runtime_toolchain, resolve_runtime_toolchain
 
 
@@ -218,8 +220,15 @@ def test_administrator_registry_cannot_point_to_project_controlled_files(trusted
 
 def test_project_symlink_to_registered_tools_cannot_become_registry_path(trusted_settings):
     trusted_settings.allowed_root.mkdir()
-    link = trusted_settings.allowed_root / "npm-cli.js"
-    link.symlink_to(trusted_settings.runtime_toolchain_paths["npm"])
+    tools = Path(trusted_settings.runtime_toolchain_paths["npm"])
+    if os.name == "nt":
+        linked_dir = trusted_settings.allowed_root / "linked-tools"
+        make_link(linked_dir, tools.parent, directory=True)
+        link = linked_dir / tools.name
+    else:
+        link = trusted_settings.allowed_root / "npm-cli.js"
+        make_link(link, tools)
+    assert link.resolve(strict=True) == tools
     settings = Settings(data_dir=trusted_settings.data_dir, config_dir=trusted_settings.config_dir, allowed_root=trusted_settings.allowed_root, runtime_toolchain_paths={**trusted_settings.runtime_toolchain_paths, "npm": str(link)})
     with patch("lingshu_gate.runtime_toolchain._read_version") as probe, pytest.raises(RuntimeToolchainError) as rejected:
         resolve_runtime_toolchain(launch(), {}, settings=settings)
@@ -265,14 +274,23 @@ def test_version_probe_rejects_nonversion_and_oversize_without_unbounded_capture
 
 
 def test_version_probe_timeout_stops_its_probe_group_without_tool_install():
-    process = SimpleNamespace(stdout=io.BytesIO(), returncode=None, pid=4321, poll=lambda: None, wait=lambda **kwargs: 0, kill=lambda: None)
-    with patch("lingshu_gate.runtime_toolchain.subprocess.Popen", return_value=process), patch("lingshu_gate.runtime_toolchain.threading.Thread") as reader, patch("lingshu_gate.runtime_toolchain.threading.Event") as signal_event, patch("lingshu_gate.runtime_toolchain.os.killpg") as stop_group:
+    process = SimpleNamespace(stdout=io.BytesIO(), returncode=None, pid=4321, poll=lambda: None, wait=lambda **kwargs: 0, kill=Mock())
+    with (
+        patch("lingshu_gate.runtime_toolchain.subprocess.Popen", return_value=process),
+        patch("lingshu_gate.runtime_toolchain.threading.Thread") as reader,
+        patch("lingshu_gate.runtime_toolchain.threading.Event") as signal_event,
+        patch("lingshu_gate.runtime_toolchain.os.killpg", create=True) as stop_group,
+    ):
         reader.return_value.is_alive.return_value = True
         signal_event.return_value.wait.return_value = False
         with pytest.raises(ValueError, match="timed out"):
             _read_version("/reviewed/npm", {})
-    if __import__("os").name != "nt":
+    if os.name == "nt":
+        process.kill.assert_called_once_with()
+        stop_group.assert_not_called()
+    else:
         stop_group.assert_called_once()
+        process.kill.assert_not_called()
 
 
 @pytest.mark.parametrize("pin", [

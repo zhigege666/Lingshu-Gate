@@ -8,6 +8,7 @@ import re
 import signal
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -20,7 +21,7 @@ from uuid import uuid4
 
 from lingshu_gate.build_plan import build_plan, finalize_manifest, plan_commands, plan_waves, validate_plan
 from lingshu_gate.build_preflight import check_diff, compute_preflight_fingerprint, fingerprint_key, preflight_diff, run_build_preflight, scope_key as compute_scope_key, tools_signature
-from lingshu_gate.node_toolchain import NodeToolchainOverride, node_requirement, node_version_supported
+from lingshu_gate.node_toolchain import INSTALL_COMMANDS, NodeToolchainOverride, node_requirement, node_version_supported
 from lingshu_gate.network_artifact import NETWORK_ARTIFACT_LIMITS, export_network_artifact
 from lingshu_gate.git_source import verify_git_snapshot, network_secret_values
 from lingshu_gate.credential_store import CredentialStore
@@ -443,9 +444,9 @@ class BuildDeployStore:
         fingerprint["delivery_network"] = frozen_network
         fingerprint["isolated_toolchain"] = isolated_toolchain
         fingerprint["package_manager_override"] = package_manager_override.model_dump() if package_manager_override else None
-        fingerprint["tool_probe_mode"] = (
-            "version" if self.local_execution_enabled else "path"
-        )
+        # 隔离构建的版本证据只能来自执行器，不能复用宿主工具的预检缓存。
+        probe_versions = self.local_execution_enabled and not isolated_toolchain
+        fingerprint["tool_probe_mode"] = "version" if probe_versions else "path"
         cache_key = fingerprint_key(fingerprint)
         scope_key = compute_scope_key(upload_id, fingerprint)
 
@@ -472,7 +473,7 @@ class BuildDeployStore:
             runtime_override=runtime_override,
             project_root=project_root,
             tools_cache=tools_cache,
-            probe_tool_versions=self.local_execution_enabled,
+            probe_tool_versions=probe_versions,
             package_manager_override=package_manager_override,
             isolated_toolchain=isolated_toolchain,
         )
@@ -1503,13 +1504,20 @@ def _run_command(
             "stderr": subprocess.PIPE,
             "text": False,
         }
-        if os.name == "nt":
+        launch = command
+        if sys.platform == "win32":
+            if command[0] in INSTALL_COMMANDS:
+                # 仅解析已通过构建计划校验的包管理器，避免在上传目录中查找同名文件。
+                executable = shutil.which(command[0], path=environment.get("PATH", ""))
+                if not executable or not Path(executable).is_absolute():
+                    raise FileNotFoundError(command[0])
+                launch = [executable, *command[1:]]
             popen_options["creationflags"] = int(
                 getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             )
         else:
             popen_options["start_new_session"] = True
-        process = subprocess.Popen(command, **popen_options)
+        process = subprocess.Popen(launch, **popen_options)
     except FileNotFoundError as exc:
         return result(127, stderr_suffix=f"command not found: {command[0]} ({exc})")
 
@@ -1596,7 +1604,7 @@ def _drain_process_stream(stream: Any, tail: _BoundedByteTail) -> None:
 def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
     """Terminate the isolated command group, escalating after a short grace."""
 
-    if os.name == "nt":
+    if sys.platform == "win32":
         try:
             process.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGTERM))
         except (OSError, ValueError):
@@ -1622,7 +1630,7 @@ def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
 
     # Waiting for the direct child is not enough: a child may have ignored the
     # graceful signal while remaining in the isolated group.
-    if os.name == "nt":
+    if sys.platform == "win32":
         if process.poll() is None:
             try:
                 process.kill()

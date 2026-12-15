@@ -38,7 +38,7 @@ function InvokeWorkspace({locale,t,tools,servers,toolsLoaded,toolsError,selected
   const c=invokeCopy(locale)
   const {message}=AntApp.useApp()
   const selectedTool=tools.find(tool=>tool.id === selectedToolId)
-  const groups=useMemo(()=>serviceOptions(tools,servers,c),[tools,servers,locale])
+  const groups=useMemo(()=>serviceOptions(tools,servers,locale),[tools,servers,locale])
   const [emptyService,setEmptyService]=useState<string|null>(null)
   const selectedService=selectedTool ? toolServiceKey(selectedTool) : emptyService || groups[0]?.key || ""
   const service=groups.find(item=>item.key === selectedService)

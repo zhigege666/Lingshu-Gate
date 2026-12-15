@@ -4,7 +4,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -14,6 +13,7 @@ from lingshu_gate.adapters.native_executor import runner
 from lingshu_gate.adapters.native_executor.locked_dependencies import pnpm_tarballs, strict_yaml, yarn_tarballs
 from lingshu_gate.adapters.native_executor.packages import checked_json, project_policy, seed_manifest
 from lingshu_gate.registry import ToolExecutionError
+from filesystem_fixtures import make_fifo
 
 
 SRI = "sha512-" + base64.b64encode(hashlib.sha512(b"fixture").digest()).decode()
@@ -120,8 +120,8 @@ def test_seed_manifest_preserves_optional_peer_requests():
     assert result["peerDependenciesMeta"] == {"dep": {"optional": True}}
 
 
-def test_project_metadata_fifo_is_rejected_without_blocking(tmp_path):
-    os.mkfifo(tmp_path / "package.json")
+def test_project_metadata_fifo_is_rejected_without_blocking(tmp_path, monkeypatch):
+    make_fifo(tmp_path / "package.json", monkeypatch)
     with pytest.raises(ToolExecutionError) as rejected:
         checked_json(tmp_path / "package.json")
     assert rejected.value.code == "executor_project_metadata_rejected"

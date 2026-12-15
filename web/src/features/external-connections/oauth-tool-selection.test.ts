@@ -5,6 +5,13 @@ import { mcpSelectionGroups, scopeEditorTools, selectCurrentTools, selectMcpTool
 const tools: OAuthTool[] = Array.from({ length: 5000 }, (_, index) => ({ id: `tool-${index}`, name: `Tool ${index}`, server_id: `mcp-${Math.floor(index / 50)}`, server_name: `MCP ${Math.floor(index / 50)}`, access: index % 2 ? "write" : "read", snapshot: "published" }))
 
 describe("current OAuth catalog selection", () => {
+  it("远程服务收紧为只读时全选和整组选择都不会重新纳入写工具", () => {
+    const remote = tools.slice(0, 2).map(tool => ({ ...tool, origin_node_id: "118", max_access: "read" as const }))
+    expect(selectCurrentTools(remote, "all")).toEqual([remote[0].id])
+    const groups = mcpSelectionGroups(remote, [])
+    expect(groups[0].tools).toEqual([remote[0]])
+    expect(selectMcpTools([], groups[0], true)).toEqual([remote[0].id])
+  })
   it("replaces selection across 5000 tools and 100 MCPs using only published access", () => {
     const mixed = { ...tools[1], name: "Read projects with create/update operations" }
     const available = [tools[0], mixed, ...tools.slice(2)]

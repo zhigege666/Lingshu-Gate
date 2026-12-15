@@ -193,7 +193,7 @@ def run_build_preflight(
 
     if tools_cache:
         tools = {name: tools_cache.get(name) or {"command": name, "available": False, "path": "", "version": "", "error": "not cached"} for name in TOOL_NAMES}
-    elif not probe_tool_versions:
+    elif isolated_toolchain or not probe_tool_versions:
         tools = {name: _locate_tool(name) for name in TOOL_NAMES}
     else:
         tools = {name: _probe_tool(name) for name in TOOL_NAMES}
@@ -383,7 +383,8 @@ def _probe_tool(command: str) -> dict[str, Any]:
         result["error"] = "not found"
         return result
     try:
-        completed = subprocess.run([command, "--version"], capture_output=True, text=True, timeout=5, check=False, env=build_subprocess_environment({"COREPACK_ENABLE_NETWORK": "0", "COREPACK_ENABLE_AUTO_PIN": "0"}))
+        # Windows 的 CreateProcess 不会像 which 一样为裸工具名补齐 .cmd。
+        completed = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=5, check=False, env=build_subprocess_environment({"COREPACK_ENABLE_NETWORK": "0", "COREPACK_ENABLE_AUTO_PIN": "0"}))
         version = (completed.stdout or completed.stderr or "").strip().splitlines()
         result["version"] = version[0][:200] if version else f"returncode={completed.returncode}"
     except Exception as exc:  # noqa: BLE001

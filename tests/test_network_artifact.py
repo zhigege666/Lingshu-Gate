@@ -7,7 +7,8 @@ import os
 import pytest
 
 from lingshu_gate.git_source import digest_json, verify_git_snapshot, network_secret_values
-from lingshu_gate.network_artifact import export_network_artifact
+from lingshu_gate.network_artifact import _resolve_link, export_network_artifact
+from filesystem_fixtures import make_link
 
 
 def export(source, target, **options):
@@ -19,10 +20,24 @@ def test_regular_files_and_relative_internal_package_links_remain_contained(tmp_
     source, target = tmp_path / "source", tmp_path / "artifact"
     (source / "node_modules" / ".pnpm").mkdir(parents=True)
     (source / "node_modules" / ".pnpm" / "package.js").write_text("export {};")
-    (source / "node_modules" / "package.js").symlink_to(".pnpm/package.js")
+    link = source / "node_modules" / "package.js"
+    relative = ".pnpm/package.js"
+    try:
+        link.symlink_to(relative)
+    except OSError as error:
+        if os.name != "nt" or error.winerror != 1314:
+            raise
+        # 无 Windows 符号链接权限时，仍然校验实际导出的内容和相对目标解析。
+        result = export(source, target)
+        assert result["bytes"] == len("export {};")
+        resolved = _resolve_link(target, target / "node_modules" / link.name, relative, {".git"})
+        assert resolved.is_relative_to(target) and resolved.read_text() == "export {};"
+        return
     result = export(source, target)
     assert result["bytes"] == len("export {};")
-    assert (target / "node_modules" / "package.js").resolve().is_relative_to(target)
+    exported = target / "node_modules" / link.name
+    assert exported.is_symlink() and exported.resolve(strict=True).is_relative_to(target)
+    assert exported.read_text() == "export {};"
 
 
 @pytest.mark.parametrize("kind", ["absolute", "outside", "cycle", "ignored"])
@@ -34,7 +49,9 @@ def test_artifact_links_cannot_escape_or_copy_host_files(tmp_path, kind):
     (source / ".git").mkdir()
     (source / ".git" / "private").write_text("hidden")
     links = {"absolute": str(outside), "outside": "../outside", "cycle": "link", "ignored": ".git/private"}
-    (source / "link").symlink_to(links[kind])
+    make_link(source / "link", links[kind])
+    with pytest.raises(ValueError, match="network_artifact_link_rejected"):
+        _resolve_link(source, source / "link", links[kind], {".git"})
     with pytest.raises(ValueError, match="network_artifact_link_rejected"):
         export(source, target)
 
@@ -90,9 +107,31 @@ def test_git_snapshot_drift_blocks_fixed_commit_reuse(tmp_path, change):
     if change == "removal":
         (tmp_path / "index.js").unlink()
     if change == "link":
-        (tmp_path / "link").symlink_to("index.js")
+        make_link(tmp_path / "link", "index.js")
     if change == "inventory":
         upload["analysis"]["file_list_sha256"] = "0" * 64
     with pytest.raises(ToolExecutionError) as rejected:
         verify_git_snapshot(upload)
     assert rejected.value.code == "git_snapshot_changed"
+
+
+def test_directory_link_is_rejected_before_descent_and_snapshot_reuse(tmp_path):
+    import hashlib
+    from lingshu_gate.registry import ToolExecutionError
+
+    source, outside, target = tmp_path / "source", tmp_path / "outside", tmp_path / "artifact"
+    source.mkdir()
+    outside.mkdir()
+    (source / "index.js").write_bytes(b"ok")
+    # 即使目标目录为空，后来往目录中增加文件也会改变快照边界。
+    make_link(source / "dependency", outside, directory=True)
+    inventory = [{"path": "index.js", "size_bytes": 2, "sha256": hashlib.sha256(b"ok").hexdigest()}]
+    upload = {"root_dir": str(source), "analysis": {"git_source": {"project_root": "."},
+              "included_files": inventory, "file_list_sha256": digest_json(inventory)}}
+    with pytest.raises(ToolExecutionError) as rejected:
+        verify_git_snapshot(upload)
+    assert rejected.value.code == "git_snapshot_changed"
+    (outside / "private").write_text("synthetic-private")
+    with pytest.raises(ValueError, match="network_artifact_link_rejected"):
+        export(source, target)
+    assert not (target / "dependency").exists()

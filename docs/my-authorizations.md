@@ -6,6 +6,8 @@ This guide describes the current development source. It does not assert publicat
 
 ## One personal entry
 
+When an administrator grants you access to an MCP from a [linked node](node-links.md), select it here alongside local services. Check the source name and service ID before confirming. You only need an account and token on the Gate you connect to. Legacy account-following API tokens continue to use local services only. To include a remote service, create an independent token or switch an existing token to independent scope and explicitly select the desired local and remote services. The switch is irreversible.
+
 **My authorizations** combines personal Gate API tokens, Gate OAuth grants and external-provider grants. Authentication type remains a property of each record; the underlying credentials, protocol and revocation targets remain distinct. The legacy personal-token bookmark opens the combined page with the API-token filter. Revoking one record affects that source record only. Each source reports loading failures separately; a partially loaded list is not a complete total.
 
 Use **New authorization** to create an API token. OAuth grants still originate from the client's actual authorization flow. The creation result can copy a complete MCP client configuration. Scope and quota edits require the active owner's Console session and `credentials.manage.self`.

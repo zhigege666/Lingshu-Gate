@@ -9,6 +9,7 @@ import hashlib
 import io
 import os
 import shutil
+import stat
 import tempfile
 from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
@@ -17,26 +18,37 @@ from setuptools.command.build_py import build_py
 from setuptools.command.bdist_wheel import bdist_wheel
 
 
+def _is_link(path: Path) -> bool:
+    # 打包钩子独立于应用运行。Windows 的目录联接也会重定向路径，不能只判断符号链接。
+    if os.name != "nt":
+        return path.is_symlink()
+    try:
+        return bool(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    except FileNotFoundError:
+        return False
+
+
 def _static_inventory(package: Path) -> dict[str, str]:
     static = (package / "static").absolute()
-    for directory in (static, *static.parents):
-        if directory.is_symlink():
+    for directory in (*reversed(static.parents), static):
+        if _is_link(directory):
             raise RuntimeError(f"Wheel static assets contain a symlink: {directory}")
     if static.is_dir() and any(path.name not in {"console", "oauth"} for path in static.iterdir()):
         raise RuntimeError("Wheel static assets contain an unexpected entry outside Console/OAuth")
     inventory: dict[str, str] = {}
     for name, entry in (("console", "index.html"), ("oauth", "oauth.html")):
         root = package / "static" / name
-        if root.is_symlink():
+        if _is_link(root):
             raise RuntimeError(f"Wheel static assets contain a symlink: static/{name}")
         if not root.is_dir() or not (root / entry).is_file():
             raise RuntimeError(
                 "Wheel Console/OAuth assets are missing; run npm --prefix web ci "
                 "and npm --prefix web run build before building the wheel"
             )
-        for path in sorted(root.rglob("*")):
+        # 逐项检查后再继续遍历，避免先展开整个目录树才发现其中的联接。
+        for path in root.rglob("*"):
             relative = path.relative_to(package).as_posix()
-            if path.is_symlink():
+            if _is_link(path):
                 raise RuntimeError(f"Wheel static assets contain a symlink: {relative}")
             if path.is_dir():
                 continue
@@ -47,7 +59,7 @@ def _static_inventory(package: Path) -> dict[str, str]:
                 for block in iter(lambda: stream.read(1024 * 1024), b""):
                     digest.update(block)
             inventory[relative] = digest.hexdigest()
-    return inventory
+    return dict(sorted(inventory.items()))
 
 
 def _verify_static_inventory(package: Path, expected: dict[str, str]) -> None:
@@ -97,7 +109,7 @@ def _verify_wheel_archive(wheel: Path, expected: dict[str, str]) -> None:
 
 def _new_staging(project: Path) -> Path:
     parent = project / "build"
-    if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+    if _is_link(parent) or (parent.exists() and not parent.is_dir()):
         raise RuntimeError("Wheel staging requires a regular project build directory")
     parent.mkdir(exist_ok=True)
     # This directory is created by this invocation. Existing build/lib,

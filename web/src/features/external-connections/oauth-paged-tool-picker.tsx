@@ -2,9 +2,9 @@ import { useEffect, useId, useRef, useState } from "react"
 import { Button, Checkbox, Input, Radio, Segmented, Table, Tag, Tooltip } from "antd"
 import { InfoCircleOutlined } from "@ant-design/icons"
 import { oauthRequest, type OAuthScopeCatalog, type OAuthScopeGroup, type OAuthScopeSelection, type OAuthTool } from "./oauth-api"
-import type { ScopeSelectionMode } from "./oauth-tool-selection"
+import { canSelectTool, type ScopeSelectionMode } from "./oauth-tool-selection"
 import { OAuthMcpFilter } from "./oauth-mcp-filter"
-import { OAuthToolIdentity } from "./oauth-tool-identity"
+import { OAuthServiceIdentity, OAuthToolIdentity } from "./oauth-tool-identity"
 
 export type ScopeSelectionOperation = { mode: "ids" | "all" | "read" | "groups"; tool_ids?: string[]; server_ids?: string[]; checked?: boolean; metadata_ids?: string[] }
 type Filters = { query: string; server_id: string; access: string; view: "tools" | "groups" }
@@ -85,13 +85,13 @@ export function OAuthPagedToolPicker({ grantId, catalog, selection, selected, re
     </div></div>
     {pageData?.view === "groups" ? <Table<OAuthScopeGroup> rowKey="server_id" size="small" dataSource={pageData.items as OAuthScopeGroup[]} pagination={false} tableLayout="fixed" scroll={{ y: "100%", x: 600 }} loading={loading} columns={[
       { title: zh ? "选择" : "Select", width: 70, render: (_, group) => { const count = selectedGroups.get(group.server_id) || 0; return <Checkbox aria-label={zh ? `选择 MCP ${group.server_id} 的全部当前可授权工具` : `Select all current available tools in MCP ${group.server_id}`} disabled={blocked} checked={count === group.tool_count} indeterminate={count > 0 && count < group.tool_count} onChange={event => void choose({ mode: "groups", server_ids: [group.server_id], checked: event.target.checked })} /> } },
-      { title: "MCP", render: (_, group) => <div className="oauth-wrap">{group.server_name || group.server_id}{group.server_name && <div className="oauth-muted">{group.server_id}</div>}</div> },
+      { title: "MCP", render: (_, group) => <OAuthServiceIdentity server={group} zh={zh} /> },
       { title: zh ? "已选 / 可授权" : "Selected / available", width: 170, render: (_, group) => `${selectedGroups.get(group.server_id) || 0} / ${group.tool_count}` },
       { title: zh ? "权限" : "Access", width: 180, render: (_, group) => zh ? `只读 ${group.read_count} · 写入 ${group.write_count}` : `${group.read_count} read · ${group.write_count} write` },
       { title: zh ? "工具" : "Tools", width: 130, render: (_, group) => <Button type="link" size="small" disabled={blocked} onClick={() => void load({ query: "", server_id: group.server_id, access: "", view: "tools" })}>{zh ? "查看工具" : "View tools"}</Button> },
     ]} /> : <Table<OAuthTool> rowKey="id" size="small" dataSource={(pageData?.items || []) as OAuthTool[]} pagination={false} tableLayout="fixed" scroll={{ y: "100%", x: 600 }} loading={loading}
-      rowSelection={{ selectedRowKeys: selected, preserveSelectedRowKeys: true, onChange: keys => void choose({ mode: "ids", tool_ids: keys.map(String) }), getCheckboxProps: () => ({ disabled: blocked }), columnTitle: node => <span aria-label={zh ? "选择本页" : "Select page"}>{node}</span> }} columns={[
-        { title: "MCP", dataIndex: "server_id", width: 180, render: (id, tool) => <span className="oauth-mcp-cell" title={`${tool.server_name || ""} ${id}`}>{id}</span> },
+      rowSelection={{ selectedRowKeys: selected, preserveSelectedRowKeys: true, onChange: keys => void choose({ mode: "ids", tool_ids: keys.map(String) }), getCheckboxProps: tool => ({ disabled: blocked || (!canSelectTool(tool) && !selected.includes(tool.id)) }), columnTitle: node => <span aria-label={zh ? "选择本页" : "Select page"}>{node}</span> }} columns={[
+        { title: "MCP", dataIndex: "server_id", width: 180, render: (_, tool) => <OAuthServiceIdentity server={tool} zh={zh} compact /> },
         { title: zh ? "工具" : "Tool", dataIndex: "name", render: (_, tool) => <OAuthToolIdentity tool={tool} zh={zh} /> },
         { title: zh ? "权限" : "Access", dataIndex: "access", width: 110, render: access => <Tag color={access === "write" ? "orange" : "blue"}>{access === "write" ? zh ? "写入" : "Write" : zh ? "只读" : "Read"}</Tag> },
       ]} />}

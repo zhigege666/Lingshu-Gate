@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
@@ -237,7 +238,7 @@ def test_file_reference_checks_schema_and_policy_after_owned_runtime_resolution(
             return gate["access"].invoke_tool(gate["registry"], actor, tool_id, raw)
         return catalog.invoke(actor, CatalogInvoke(tool_ref=tool_id, schema_revision=revision, arguments=raw))
     assert invoke().ok
-    save_policy(gate, [rule("string_prefix", "/filePath", prefix=str(path.parent) + "/")])
+    save_policy(gate, [rule("string_prefix", "/filePath", prefix=str(path.parent) + os.sep)])
     assert invoke().ok
     assert calls == [{"filePath": str(path)}, {"filePath": str(path)}]
     assert raw == {"fileRef": committed["fileRef"]}

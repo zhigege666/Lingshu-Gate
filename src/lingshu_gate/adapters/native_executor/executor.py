@@ -1,6 +1,7 @@
 """Production Native adapter joining the existing Gate delivery coordinator."""
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import threading
@@ -20,6 +21,7 @@ from lingshu_gate.native_executor_config import NativeExecutorConfig
 from lingshu_gate.network_artifact import export_network_artifact
 from lingshu_gate.node_toolchain import INSTALL_COMMANDS
 from lingshu_gate.ports.safe_network_executor import REQUIRED_CAPABILITIES, TEST_TARGETS, SafeExecutionCancelled
+from lingshu_gate.safe_files import rename_directory
 
 
 def timestamp() -> str:
@@ -236,16 +238,17 @@ class NativeNetworkExecutor:
                     if path.is_file() and not path.is_symlink():
                         path.chmod(path.stat().st_mode | 0o200)
                 backup = cwd.parent / ("native-source-" + uuid4().hex)
-                cwd.rename(backup)
+                rename_directory(cwd, backup)
                 try:
-                    exported.rename(cwd)
+                    rename_directory(exported, cwd)
                     exported = None
                 except BaseException:
-                    backup.rename(cwd)
+                    # 回滚遇到意外同名目录时保留备份，不覆盖新目录，也不清理旧源码。
+                    if not os.path.lexists(cwd):
+                        rename_directory(backup, cwd)
                     raise
-                finally:
-                    if backup.exists() and cwd.exists():
-                        shutil.rmtree(backup)
+                else:
+                    shutil.rmtree(backup)
             return {field: result.get(field) for field in ("returncode", "package_manager_version", "node_version")} | {"stdout": "", "stderr": "", "duration_ms": int((time.monotonic() - clock) * 1000), "started_at": started, "finished_at": timestamp()}
         except SafeExecutionCancelled:
             return {"returncode": 130, "cancelled": True, "stdout": "", "stderr": "", "duration_ms": int((time.monotonic() - clock) * 1000), "started_at": started, "finished_at": timestamp()}

@@ -41,6 +41,7 @@ const CommandItem = lazy(() => import("@/components/ui/command").then(module => 
 const CommandList = lazy(() => import("@/components/ui/command").then(module => ({ default: module.CommandList })))
 
 const ConnectionInfrastructurePage = lazy(() => import("@/pages/external-connections-page").then(module => ({ default: module.ConnectionInfrastructurePage })))
+const NodeLinksPage = lazy(() => import("@/pages/node-links-page").then(module => ({ default: module.NodeLinksPage })))
 const PersonalWorkspacePage = lazy(() => import("@/pages/personal-workspace-page").then(module => ({ default: module.PersonalWorkspacePage })))
 
 const initialPersonalWorkspaceView: PersonalWorkspaceViewState = { query: "", page: 1, selectedId: "", detailPage: 1, scrollTop: 0 }
@@ -377,6 +378,7 @@ export default function App() {
     t,
     can,
     authenticated: user.auth_type !== "disabled",
+    adminSession: user.auth_type === "session" && (user.role === "admin" || user.roles?.includes("admin")),
   })
   const currentNavItem = nav.find((item) => item.id === view)
   const currentTitle = currentNavItem?.label || "Lingshu Gate"
@@ -406,6 +408,7 @@ export default function App() {
           <Suspense fallback={<RouteLoadingFallback locale={locale} />}>
             {(["myServers", "myConnections", "myInvocations"] as string[]).includes(view) && <PersonalWorkspacePage key={`${user.id}:${view}`} view={view as "myServers" | "myConnections" | "myInvocations"} viewState={personalViews[`${user.id}:${view}`] || initialPersonalWorkspaceView} onViewStateChange={state => setPersonalViews(previous => ({ ...previous, [`${user.id}:${view}`]: state }))} locale={locale} t={t} onNavigate={navigate} onInvoke={async toolId => { if (await navigate("invoke")) setSelectedToolId(toolId) }} />}
             {view === "connectionInfrastructure" && <ConnectionInfrastructurePage locale={locale} t={t} />}
+            {view === "nodeLinks" && <NodeLinksPage key={user.id} locale={locale} t={t} />}
             {view === "dashboard" && <DashboardPage health={health} healthError={healthError} servers={servers} serversLoaded={serversLoaded} serversError={serversError} tools={tools} principalId={user.id} globalRefreshId={dashboardRefreshId} onBusyChange={setDashboardBusy} operationsAllowed={can("operations.manage")} canReadAudit={can("audit.read")} canReadTools={can("tools.read")} toolsLoaded={toolsLoaded} toolsError={toolsError} t={t} />}
             {view === "configs" && <ConfigsPage canManageCredentials={can("credentials.manage.system")} canManageHttpTrust={canManageHttpTrust} locale={locale} t={t} configs={configs} configErrors={configErrors} selectedConfigId={selectedConfigId} configText={configText} busy={busy || routeLoading} editorOpen={configEditorOpen} onCloseEditor={() => { if (!busy) { setConfigEditorOpen(false); setConfigText(prettyJson(createMcpConfigTemplate())) } }} onNewConfig={newConfig} onReloadConfigs={reloadConfigs} onEditConfig={editConfig} onApplyConfig={applyConfig} onDeleteConfig={deleteConfig} onConfigTextChange={setConfigText} onSaveConfig={saveConfig} />}
             {view === "servers" && <ServersPage canManageCredentials={can("credentials.manage.system")} canManageGroups={canManageHttpTrust} canWriteGroups={canManageHttpTrust && can("tools.invoke")} canManageHttpTrust={canManageHttpTrust} initialServerId={routeServerId} locale={locale} t={t} servers={servers} loadErrors={loadErrors} busy={busy || routeLoading} visibleTools={toolsLoaded ? tools : null} toolsError={toolsError} canReadTools={can("tools.read")} canManageClassifications={can("classifications.manage")} onServerAction={serverAction} onRefresh={refreshCurrentPage} onNewConfig={newConfig} onNavigate={navigate} onInvoke={async toolId => { if (await navigate("invoke")) setSelectedToolId(toolId) }} />}

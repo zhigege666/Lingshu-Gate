@@ -329,6 +329,15 @@ class McpServerManifest(BaseModel):
     restart_policy: RestartPolicy = Field(default_factory=RestartPolicy)
     manifest_path: Path | None = None
 
+    @field_validator("id")
+    @classmethod
+    def local_identity(cls, value: str) -> str:
+        from lingshu_gate.domain.node_origin import is_linked_server
+
+        if is_linked_server(value):
+            raise ValueError("This identifier is reserved for linked MCP services")
+        return value
+
     @model_validator(mode="after")
     def validate_manifest(self) -> "McpServerManifest":
         if self.transport.type == "stdio" and self.launch.type not in {"managed_process", "managed_container"}:

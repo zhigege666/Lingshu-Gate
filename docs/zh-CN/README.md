@@ -24,6 +24,7 @@
 | [按需目录集成验收记录](on-demand-integration-validation.md) | 精确测试检查点、物理/分组实测及原生 worker 证据 |
 | [Gate 功能集成候选](gate-feature-integration.md) | OAuth/catalog/group/Native 溯源、a3b57f7 前端验证、最新 ed34c5a wheel／Linux 包验收及继承的后端证据 |
 | [MCP 分组](mcp-groups.md) | 逻辑组、显式实例、管理员管理和合同分区 |
+| [节点互联](node-links.md) | 多台 Gate 互相配对、选择线路、共享 MCP 并由本机管理员授权 |
 | [MCP 分组路由适配](mcp-group-routing-contract.md) | 按需目录内部接口与绑定认证连接的实例会话 |
 | [项目交付](project-delivery.md) | 上传、构建、部署、启动流程，`gate_*` 工具和自带 Delivery Skill |
 | [外部 MCP 配置](external-mcp-configuration.md) | 管理员现有 HTTP MCP 离线计划/应用/状态/取消；开发候选 |

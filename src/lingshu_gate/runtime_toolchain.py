@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -71,7 +72,7 @@ def _probe_version(binary: str | list[str], environment: dict[str, str], directo
     finally:
         if process.poll() is None or reader.is_alive():
             try:
-                if os.name != "nt":
+                if sys.platform != "win32":
                     os.killpg(process.pid, signal.SIGKILL)
                 else:
                     process.kill()

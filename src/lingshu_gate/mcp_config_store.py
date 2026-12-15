@@ -105,9 +105,11 @@ class McpConfigStore:
 
     def _read_instance_metadata(self) -> tuple[McpInstanceMetadata, ...]:
         records = []
+        # 过期重读与单项查找一样，只在这次扫描中复用根目录。各文件仍独立检查路径和内容。
+        root = os.path.realpath(self.config_dir)
         for path in self._iter_files():
             try:
-                manifest = self._load_manifest(path)
+                manifest = self._load_manifest(path, scan_root=root)
                 records.append(McpInstanceMetadata(manifest.id, manifest.name or manifest.id))
             except Exception:  # noqa: BLE001 - invalid files cannot become available members
                 log_event(logger, logging.ERROR, "gate.mcp.config_metadata_error", "Invalid MCP instance metadata", path=str(path))
@@ -292,42 +294,47 @@ class McpConfigStore:
 
     def _iter_files(self) -> list[Path]:
         try:
-            self.config_dir.stat()
+            entries = os.scandir(self.config_dir)
         except FileNotFoundError:
             return []
-        return sorted(path for path in self.config_dir.iterdir() if path.is_file() and path.suffix.lower() in SUPPORTED_SUFFIXES)
+        # 复用枚举结果中的文件类型，保留原来的排序与逐文件路径校验。
+        with entries:
+            return sorted(Path(entry.path) for entry in entries
+                          if os.path.splitext(entry.name)[1].lower() in SUPPORTED_SUFFIXES and entry.is_file())
 
     def _find_path(self, server_id: str) -> Path | None:
+        # 只在本次查找中固定根目录。每个候选仍解析真实路径，写入前还会独立复核。
+        root = os.path.realpath(self.config_dir)
         for path in self._iter_files():
             try:
-                raw = self._load_raw(path)
+                raw = self._load_raw(path, scan_root=root)
             except Exception:
                 continue
             if str(raw.get("id", "")) == server_id:
                 return path
         for suffix in (".yaml", ".yml", ".json"):
-            candidate = self._checked_path(self.config_dir / f"{server_id}{suffix}")
+            candidate = self._checked_path(self.config_dir / f"{server_id}{suffix}", scan_root=root)
             if candidate.exists():
                 return candidate
         return None
 
-    def _load_manifest(self, path: Path) -> McpServerManifest:
-        raw = self._load_raw(path)
+    def _load_manifest(self, path: Path, *, scan_root: str | None = None) -> McpServerManifest:
+        raw = self._load_raw(path, scan_root=scan_root)
         manifest = _validate_manifest(raw)
         manifest.manifest_path = path
         return manifest
 
-    def _checked_path(self, path: Path) -> Path:
+    def _checked_path(self, path: Path, *, scan_root: str | None = None) -> Path:
         # Resolve before checking the directory boundary: lexical prefixes and
         # server-ID validation alone cannot contain a symlinked configuration.
-        root = os.path.realpath(self.config_dir)
+        root = scan_root if scan_root is not None else os.path.realpath(self.config_dir)
         normalized = os.path.realpath(path)
         if not normalized.startswith(os.path.join(root, "")) or os.path.dirname(normalized) != root:
             raise ValueError("MCP configuration must be a direct file in config_dir")
         return Path(normalized)
 
-    def _load_raw(self, path: Path, *, content: bytes | None = None) -> dict[str, Any]:
-        path = self._checked_path(path)
+    def _load_raw(self, path: Path, *, content: bytes | None = None, scan_root: str | None = None) -> dict[str, Any]:
+        path = self._checked_path(path, scan_root=scan_root)
         text = (path.read_bytes() if content is None else content).decode("utf-8")
         if path.suffix.lower() == ".json":
             data = json.loads(text)

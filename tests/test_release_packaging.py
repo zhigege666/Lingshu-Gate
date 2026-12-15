@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
+from filesystem_fixtures import posix_launcher_modes
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY_ROOT))
@@ -266,23 +267,37 @@ def test_publishable_native_archive_is_validated_and_extracted(
     target: str,
     archive_suffix: str,
 ) -> None:
-    bundle = _native_fixture(tmp_path / "source", target)
-    archive = tmp_path / f"{bundle.name}.{archive_suffix}"
-    writer = create_zip if archive_suffix == "zip" else create_tar_gz
-    writer(bundle, archive, epoch=1_700_000_000)
-    allowed_parent = tmp_path / "release"
-    extracted = extract_native.extract_archive(
-        target,
-        archive,
-        allowed_parent / "extracted",
-        allowed_parent=allowed_parent,
-    )
+    with posix_launcher_modes(tmp_path):
+        bundle = _native_fixture(tmp_path / "source", target)
+        archive = tmp_path / f"{bundle.name}.{archive_suffix}"
+        writer = create_zip if archive_suffix == "zip" else create_tar_gz
+        writer(bundle, archive, epoch=1_700_000_000)
+        allowed_parent = tmp_path / "release"
+        extracted = extract_native.extract_archive(
+            target,
+            archive,
+            allowed_parent / "extracted",
+            allowed_parent=allowed_parent,
+        )
 
-    assert extracted.name == bundle.name
-    launcher = extracted / ("start.cmd" if target.startswith("windows-") else "start.sh")
-    assert launcher.is_file()
-    if not target.startswith("windows-"):
-        assert stat.S_IMODE(launcher.stat().st_mode) & 0o111 == 0o111
+        assert extracted.name == bundle.name
+        launcher = extracted / ("start.cmd" if target.startswith("windows-") else "start.sh")
+        assert launcher.is_file()
+        if not target.startswith("windows-"):
+            with tarfile.open(archive) as content:
+                assert content.getmember(f"{bundle.name}/start.sh").mode & 0o111 == 0o111
+            assert stat.S_IMODE(launcher.stat().st_mode) & 0o111 == 0o111
+
+
+def test_tar_extractor_rejects_non_executable_launcher(tmp_path: Path) -> None:
+    target = "linux-x86_64"
+    bundle = _native_fixture(tmp_path / "source", target)
+    (bundle / "start.sh").chmod(0o644)
+    archive = tmp_path / f"{bundle.name}.tar.gz"
+    create_tar_gz(bundle, archive, epoch=1_700_000_000)
+    parent = tmp_path / "release"
+    with pytest.raises(RuntimeError, match="launcher is missing or not executable"):
+        extract_native.extract_archive(target, archive, parent / "extracted", allowed_parent=parent)
 
 
 def test_tar_extractor_rejects_file_beneath_symlink_alias(tmp_path: Path) -> None:

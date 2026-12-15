@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import os
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from lingshu_gate.mcp_manifest import (
     validate_manifest_for_write,
 )
 from lingshu_gate.mcp_manifest_validation import validate_mcp_manifest
+from filesystem_fixtures import make_link
 
 
 def _external() -> dict[str, Any]:
@@ -238,14 +240,39 @@ def test_server_id_validation_rejects_path_characters_before_lookup(tmp_path: Pa
             store.save_config({**_external(), "id": server_id})
 
 
+def test_lookup_checks_each_candidate_but_resolves_root_once_per_scan(tmp_path: Path) -> None:
+    store = McpConfigStore(tmp_path)
+    first = tmp_path / "a.json"
+    first.write_text(json.dumps({**_external(), "id": "another"}))
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text(json.dumps(_external()))
+    with patch("os.path.realpath", wraps=os.path.realpath) as resolved:
+        assert store._find_path("edit-consistency") == legacy
+    assert [call.args[0] for call in resolved.call_args_list] == [tmp_path, first, legacy]
+    # 后续查找必须重新读取外部改动，不能依赖跨请求的路径或授权缓存。
+    first.write_text(json.dumps(_external()))
+    assert store._find_path("edit-consistency") == first
+
+
+def test_metadata_refresh_checks_every_manifest_with_one_directory_resolution(tmp_path: Path) -> None:
+    store = McpConfigStore(tmp_path)
+    first, legacy = tmp_path / "a.json", tmp_path / "legacy.json"
+    first.write_text(json.dumps({**_external(), "id": "another", "name": "First"}))
+    legacy.write_text(json.dumps({**_external(), "name": "Second"}))
+    with patch("os.path.realpath", wraps=os.path.realpath) as resolved:
+        records = store.instance_metadata(refresh=True)
+    assert [(item.instance_id, item.name) for item in records] == [("another", "First"), ("edit-consistency", "Second")]
+    assert [call.args[0] for call in resolved.call_args_list] == [tmp_path, first, legacy]
+    # 强制刷新仍要重新校验完整配置，不能复用之前的显示名或接纳无效实例。
+    legacy.write_text(json.dumps({"id": "edit-consistency", "name": "Broken", "transport": {"type": "unknown"}}))
+    assert store.instance_metadata(refresh=True) == records[:1]
+
+
 def test_config_directory_symlink_and_legacy_filename_remain_supported(tmp_path: Path) -> None:
     actual = tmp_path / "actual-configs"
     actual.mkdir()
     config_dir = tmp_path / "mcp.d"
-    try:
-        config_dir.symlink_to(actual, target_is_directory=True)
-    except (OSError, NotImplementedError):
-        pytest.skip("symlinks are not available on this test host")
+    make_link(config_dir, actual, directory=True)
     path = actual / "legacy saved config.json"
     path.write_text(json.dumps(_external()))
     store = McpConfigStore(config_dir)

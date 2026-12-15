@@ -8,6 +8,7 @@ import math
 import os
 import stat
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -142,7 +143,7 @@ def secret_file(path: Path) -> str:
             info = os.fstat(source.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_size > 4096:
                 raise ServiceConfigError("credential_file_invalid")
-            if os.name == "posix" and (info.st_mode & 0o077 or info.st_uid != os.geteuid()):
+            if sys.platform != "win32" and (info.st_mode & 0o077 or info.st_uid != os.geteuid()):
                 raise ServiceConfigError("credential_file_permissions")
             if os.name == "nt":
                 # Refuse a plaintext file when its ACL has not been verified by this helper.
@@ -162,9 +163,15 @@ def _windows_acl(path: Path, *, verify: bool = False) -> None:
         script += "$a=New-Object System.Security.AccessControl.FileSecurity;$a.SetOwner($sid);$a.SetAccessRuleProtection($true,$false);$r=New-Object System.Security.AccessControl.FileSystemAccessRule($sid,'FullControl','Allow');$a.SetAccessRule($r);Set-Acl -LiteralPath $p -AclObject $a"
         script += ";"
     script += "$a=Get-Acl -LiteralPath $p;if(-not $a.AreAccessRulesProtected -or $a.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){exit 2};$found=$false;foreach($r in $a.Access){if($r.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or $r.AccessControlType -ne 'Allow'){exit 3};$found=$true};if(-not $found){exit 4}}catch{exit 5}"
+    # PowerShell 7 的模块不能由 Windows PowerShell 加载。仅允许后者自带的权限模块。
+    system_root = Path(os.environ.get("SystemRoot", ""))
+    if not system_root.is_absolute():
+        raise ServiceConfigError("private_file_acl_unavailable")
+    shell = system_root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     try:
-        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-                       env={**os.environ, "LINGSHU_GATE_PRIVATE_FILE": str(path)},
+        subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", script],
+                       env={**os.environ, "PSMODULEPATH": str(shell.parent / "Modules"),
+                            "LINGSHU_GATE_PRIVATE_FILE": str(path)},
                        check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         raise ServiceConfigError("private_file_acl_unavailable") from None

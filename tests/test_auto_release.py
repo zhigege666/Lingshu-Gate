@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import os
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,7 @@ def _git(repository: Path, *arguments: str) -> str:
     result = subprocess.run(
         ["git", "-c", "commit.gpgsign=false", *arguments],
         cwd=repository,
+        env=os.environ.copy(),
         capture_output=True,
         text=True,
         check=True,
@@ -257,7 +259,7 @@ def test_cli_outputs_are_usable_by_actions_and_fail_closed(repository: Path, tmp
         before = "0" * 40
     scripts = repository / "scripts" / "release"
     scripts.mkdir(parents=True)
-    for filename in ("common.py", "select_release.py"):
+    for filename in ("__init__.py", "common.py", "select_release.py"):
         shutil.copyfile(REPOSITORY_ROOT / "scripts" / "release" / filename, scripts / filename)
     output = tmp_path / "github-output"
     summary = tmp_path / "github-summary"
@@ -271,6 +273,7 @@ def test_cli_outputs_are_usable_by_actions_and_fail_closed(repository: Path, tmp
             "--before", before, "--github-output", str(output), "--github-summary", str(summary),
         ],
         cwd=repository,
+        env={**os.environ, "PYTHONPATH": str(repository)},
         capture_output=True,
         text=True,
         check=False,

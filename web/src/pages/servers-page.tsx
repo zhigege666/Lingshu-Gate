@@ -14,6 +14,9 @@ import { ServiceConfigDrawer } from "@/features/servers/service-config-drawer"
 import { JsonPanel } from "@/components/json-panel"
 import { FormDialog } from "@/components/form-dialog"
 import { PageHeader, PageToolbar } from "@/components/page-shell"
+import { ServiceOriginFilter } from "@/components/service-origin-filter"
+import { isRemoteService, matchesOrigin, originLabel, originSearch, type OriginFilter } from "@/features/service-origin"
+import { getToolAccessDisplay } from "@/features/tool-access"
 import { serverCopy, type ServerCopy } from "@/features/servers/copy"
 import { useServerDetails, type DetailSection, type DetailState } from "@/features/servers/use-server-details"
 import { localizeStatus, type Locale, type TFunction } from "@/i18n"
@@ -52,6 +55,7 @@ export function ServersPage(props: Props) {
   const { t, servers, locale } = props
   const c = serverCopy(locale)
   const gc = groupCopy(locale)
+  const zh = locale === "zh-CN"
   const [directoryView, setDirectoryView] = useState("instances")
   const [groupBusy, setGroupBusy] = useState(false)
   const screens = Grid.useBreakpoint()
@@ -78,6 +82,9 @@ export function ServersPage(props: Props) {
   const [directoryPage, setDirectoryPage] = useState(1)
   const [query, setQuery] = useState("")
   const [filter, setFilter] = useState("all")
+  const [origin, setOrigin] = useState<OriginFilter>("all")
+  const scopedServers = useMemo(() => servers.filter(item => matchesOrigin(origin, item, item.id)), [servers, origin])
+  const showOrigin = origin !== "all" || servers.some(item => isRemoteService(item, item.id))
   const [tab, setTab] = useState<MainTab>("overview")
   const [logTab, setLogTab] = useState<LogTab>("logs")
   const [toolQuery, setToolQuery] = useState("")
@@ -86,7 +93,9 @@ export function ServersPage(props: Props) {
   const detailTrigger = useRef<HTMLElement | null>(null)
   const [actionBusy, setActionBusy] = useState(false)
   const selected = servers.find(server => server.id === selectedId) || null
-  const { states, load } = useServerDetails(selected?.id || null, servers, props.canManageClassifications)
+  // 远程服务只读取已授权的发现结果，不请求本机的进程、配置、日志或审核接口。
+  const selectedRemote = isRemoteService(selected || undefined, selectedId)
+  const { states, load } = useServerDetails(selectedRemote ? null : selected?.id || null, servers, props.canManageClassifications)
   const activeSection: DetailSection = tab === "logs" ? logTab : tab === "deployments" ? "overview" : tab
 
   useEffect(() => { if (props.initialServerId) chooseServer(props.initialServerId) }, [props.initialServerId])
@@ -104,35 +113,36 @@ export function ServersPage(props: Props) {
     if (selectedId && !servers.some(server => server.id === selectedId)) {
       // Route-targeted delivery results may precede the refreshed list snapshot.
       if (selectedId === props.initialServerId) return
-      chooseServer(screens.md && servers[0] ? servers[0].id : null)
-    } else if (!selectedId && screens.md && servers[0]) {
-      chooseServer(servers[0].id)
+      chooseServer(screens.md && scopedServers[0] ? scopedServers[0].id : null)
+    } else if (!selectedId && screens.md && scopedServers[0]) {
+      chooseServer(scopedServers[0].id)
     }
-  }, [selectedId, servers, screens.md, props.initialServerId])
+  }, [selectedId, servers, scopedServers, screens.md, props.initialServerId])
   useEffect(() => {
-    if (!selected || directoryView !== "instances") return
+    if (!selected || selectedRemote || directoryView !== "instances") return
     void load(activeSection)
     if (activeSection !== "overview") void load("overview")
-  }, [selected?.id, activeSection, servers, load, directoryView])
+  }, [selected?.id, selectedRemote, activeSection, servers, load, directoryView])
 
   useEffect(() => {
     const detail = states.configuration
-    if (!requestedConfigId || requestedConfigId !== selected?.id || detail?.loading || !detail?.data?.manifest || detail.data.server.id !== requestedConfigId) return
+    if (selectedRemote || !requestedConfigId || requestedConfigId !== selected?.id || detail?.loading || !detail?.data?.manifest || detail.data.server.id !== requestedConfigId) return
     setConfigSession({ server: detail.data.server, manifest: detail.data.manifest, configDigest: detail.data.config_digest })
     setRequestedConfigId(null)
-  }, [requestedConfigId, selected?.id, states.configuration])
+  }, [requestedConfigId, selected?.id, selectedRemote, states.configuration])
 
-  const filteredServers = useMemo(() => servers.filter(server => {
+  const filteredServers = useMemo(() => scopedServers.filter(server => {
     if (filter === "running" && server.status !== "running") return false
     if (filter === "issues" && !hasServerIssue(server)) return false
     const needle = query.trim().toLowerCase()
-    return !needle || [server.id, server.name, server.last_error].filter(Boolean).join(" ").toLowerCase().includes(needle)
-  }), [servers, query, filter])
-  const runningCount = servers.filter(server => server.status === "running").length
-  const issueCount = servers.filter(hasServerIssue).length
-  const server = states.overview?.data?.server || selected
+    return !needle || [server.id, server.name, server.last_error, originSearch(server)].filter(Boolean).join(" ").toLowerCase().includes(needle)
+  }), [scopedServers, query, filter])
+  const runningCount = scopedServers.filter(server => server.status === "running").length
+  const issueCount = scopedServers.filter(hasServerIssue).length
+  const server = selectedRemote ? selected : states.overview?.data?.server || selected
+  const remote = isRemoteService(server || undefined, server?.id)
   const visible = selected && props.visibleTools ? props.visibleTools.filter(tool => tool.source === "mcp" && asRecord(tool.metadata).server_id === selected.id) : null
-  const preview = visible ? toTools(visible.map(tool => asRecord(tool))) : []
+  const preview = visible && props.canReadTools && !props.toolsError ? toTools(visible.map(tool => asRecord(tool))) : []
   const classifications = states.overview?.classifications
   const published = classifications?.filter(item => item.status === "published" && asRecord(item.evidence.lifecycle).status !== "retired").length
   const classificationByName = useMemo(() => {
@@ -145,6 +155,12 @@ export function ServersPage(props: Props) {
   }, [classifications])
 
   function classification(row: ToolRow) {
+    if (remote) {
+      const tool = visible?.find(item => item.id === row.raw.id)
+      const access = tool && getToolAccessDisplay(tool).access
+      if (access === "read" || access === "write") return <Tag color={access === "read" ? "success" : "warning"}>{access === "read" ? c.read : c.write}</Tag>
+      return <span className="service-description">{c.unknownAccess}</span>
+    }
     const item = classificationByName.get(row.name) || classificationByName.get(String(row.raw.id || ""))
     if (item?.status === "published") return <Tag color={item.effective_access === "read" ? "success" : "warning"}>{item.effective_access === "read" ? c.read : c.write}</Tag>
     if (item) return <Tag>{c.review}</Tag>
@@ -162,7 +178,7 @@ export function ServersPage(props: Props) {
     { title: c.eventType, dataIndex: "type", key: "type", width: 190, ellipsis: true },
     { title: c.message, key: "message", ellipsis: true, render: (_, row) => <Button type="link" size="small" onClick={event => { detailTrigger.current = event.currentTarget; setSelectedRecord(row.raw) }} title={row.message}>{row.message || c.recordDetails}</Button> },
   ]
-  const actions = server ? server.allowed_actions ?? fallbackActions(server.status) : []
+  const actions = server && !remote ? server.allowed_actions ?? fallbackActions(server.status) : []
   async function runAction(action: Action) {
     if (!server || !actions.includes(action)) return
     setActionBusy(true)
@@ -170,10 +186,26 @@ export function ServersPage(props: Props) {
     finally { setActionBusy(false) }
   }
   const actionName = (action: Action) => action === "start" ? (server?.launch_type === "external" ? c.connect : c.start) : action === "stop" ? (server?.launch_type === "external" ? c.disconnect : c.stop) : c.restart
-  const rows = toTools(states.tools?.data?.tools || [])
+  const rows = remote ? preview : toTools(states.tools?.data?.tools || [])
+  const toolState: DetailState | undefined = remote && server
+    ? { loading: visible === null, data: { server }, error: props.toolsError || undefined }
+    : states.tools
+  function refreshTools() {
+    if (remote) void props.onRefresh()
+    else void load("tools", true)
+  }
   const filteredTools = rows.filter(row => [row.name, row.description].join(" ").toLowerCase().includes(toolQuery.trim().toLowerCase()))
 
   const overview = server && <div>
+    {remote ? <section>
+      <Alert type="info" showIcon title={zh ? "由来源节点维护，配置和启停请前往该节点操作。" : "Manage configuration and runtime on the originating node."} />
+      <dl className="service-facts">
+        <dt>{zh ? "服务来源" : "Service origin"}</dt><dd>{originLabel(server, server.id, zh)}</dd>
+        {server.origin_server_id && <><dt>{zh ? "原服务 ID" : "Original service ID"}</dt><dd>{server.origin_server_id}</dd></>}
+        <dt>{zh ? "共享上限" : "Shared access"}</dt><dd>{server.max_access === "read" ? c.read : server.max_access === "write" ? zh ? "读写" : "Read/write" : "—"}</dd>
+        <dt>{c.visible}</dt><dd>{!props.canReadTools ? c.noToolsAccess : props.toolsError ? c.visibleError : visible === null ? c.loading : visible.length}</dd>
+      </dl>
+    </section> : <>
     {states.overview?.error && <Alert className="service-panel-error" type="warning" showIcon title={c.loadFailed} description={states.overview.error} action={<Button onClick={() => void load("overview", true)}>{c.retry}</Button>} />}
     {(server.last_error || server.restore_blocked_reason) && <Alert className="service-panel-error" type={isPlannedDisabled(server) ? "info" : "error"} showIcon title={isPlannedDisabled(server) ? c.disabled : c.lastError} description={isPlannedDisabled(server) ? c.disabledHint : [server.last_error, server.restore_blocked_reason].find(reason => reason && reason !== "Server is disabled") || server.last_error || server.restore_blocked_reason}
       action={isPlannedDisabled(server) ? <Button disabled={props.busy || Boolean(requestedConfigId)} onClick={() => { setRequestedConfigId(server.id); setTab("configuration"); void load("configuration", true) }}>{c.editAndEnable}</Button> : undefined} />}
@@ -202,6 +234,7 @@ export function ServersPage(props: Props) {
         </dl>
       </section>
     </div>
+    </>}
     <section className="service-preview">
       <div className="service-section-heading">
         <h2 className="service-section-title"><UnorderedListOutlined aria-hidden="true" />{c.preview}</h2>
@@ -225,9 +258,16 @@ export function ServersPage(props: Props) {
             <Button size="small" onClick={() => props.onNavigate("uploads")}>{locale === "zh-CN" ? "从项目创建" : "From project"}</Button>
           </div>
         </div>
-        <PageToolbar query={query} onQueryChange={value => { setQuery(value); setDirectoryPage(1) }} placeholder={c.search} clearLabel={t("clearSearch")} resetFilters={{ label: t("resetFilters"), disabled: !query && filter === "all", onReset: () => { setQuery(""); setFilter("all"); setDirectoryPage(1) } }} />
+        <PageToolbar query={query} onQueryChange={value => { setQuery(value); setDirectoryPage(1) }} placeholder={c.search} clearLabel={t("clearSearch")} resetFilters={{ label: t("resetFilters"), disabled: !query && filter === "all" && origin === "all", onReset: () => { setQuery(""); setFilter("all"); setOrigin("all"); setDirectoryPage(1) } }} />
+        {showOrigin && <ServiceOriginFilter value={origin} zh={zh} onChange={next => {
+          setOrigin(next); setDirectoryPage(1)
+          if (selected && !matchesOrigin(next, selected, selected.id)) {
+            chooseServer(null)
+            replaceConsoleRouteHash("#/servers")
+          }
+        }} />}
         <Segmented aria-label={c.directory} block size="large" value={filter} onChange={value => { setFilter(String(value)); setDirectoryPage(1) }} options={[
-          { value: "all", label: c.all + " (" + servers.length + ")" },
+          { value: "all", label: c.all + " (" + scopedServers.length + ")" },
           { value: "running", label: c.running + " (" + runningCount + ")" },
           { value: "issues", label: c.issues + " (" + issueCount + ")" },
         ]} />
@@ -235,7 +275,7 @@ export function ServersPage(props: Props) {
       {props.loadErrors.length > 0 && <Alert type="error" showIcon title={c.loadFailed} description={props.loadErrors.join("; ")} />}
       <div className="service-directory-list">
         {filteredServers.slice((Math.min(directoryPage, Math.max(1, Math.ceil(filteredServers.length / 20))) - 1) * 20, Math.min(directoryPage, Math.max(1, Math.ceil(filteredServers.length / 20))) * 20).map(item => <button key={item.id} className="service-entry" data-active={item.id === selectedId} aria-pressed={item.id === selectedId} onClick={() => { chooseServer(item.id); replaceConsoleRouteHash(`#/servers/${encodeURIComponent(item.id)}`) }}>
-          <span><span className="service-entry-name" title={item.name || item.id}>{item.name || item.id}</span><span className="service-entry-subtitle" title={item.id}>{item.id}</span></span>
+          <span><span className="service-entry-name" title={item.name || item.id}>{item.name || item.id}</span><span className="service-entry-subtitle" title={item.id}>{showOrigin && `${originLabel(item, item.id, zh)} · `}{item.id}</span></span>
           <span className="service-entry-meta"><RuntimeBadge server={item} t={t} /><span className="service-entry-count">{item.tool_count}</span></span>
         </button>)}
         {filteredServers.length === 0 && <div className="inline-empty"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={servers.length ? c.noMatches : <>{c.emptyServices}<p className="service-fact-note">{c.emptyHint}</p></>} /></div>}
@@ -250,14 +290,14 @@ export function ServersPage(props: Props) {
           <Button type="primary" icon={<ExportOutlined />} onClick={() => setTab("tools")}>{c.viewTools}</Button>
           {actions.map(action => <Button key={action} danger={action === "stop"} disabled={actionBusy || props.busy} onClick={() => void runAction(action)}>{actionName(action)}</Button>)}
         </>} />
-        <div className="service-detail-identity"><code>{server.launch_type} / {server.transport_type}</code></div>
+        <div className="service-detail-identity"><code>{remote ? originLabel(server, server.id, zh) : `${server.launch_type} / ${server.transport_type}`}</code></div>
         <Tabs className="service-detail-tabs" activeKey={tab} onChange={value => { if (value !== "configuration") setRequestedConfigId(null); setTab(value as MainTab) }} items={[
           { key: "overview", label: c.overview, children: overview },
-          { key: "tools", label: c.tools + " " + server.tool_count, children: <SectionContent state={states.tools} c={c} onRetry={() => void load("tools", true)}>{() => <>
-            <div className="service-panel-toolbar"><Input value={toolQuery} onChange={event => setToolQuery(event.target.value)} placeholder={c.searchTools} aria-label={c.searchTools} prefix={<SearchOutlined />} allowClear /><Button icon={<ReloadOutlined />} onClick={() => void load("tools", true)}>{c.refresh}</Button></div>
+          { key: "tools", label: c.tools + " " + server.tool_count, children: remote && !props.canReadTools ? c.noToolsAccess : <SectionContent state={toolState} c={c} onRetry={refreshTools}>{() => <>
+            <div className="service-panel-toolbar"><Input value={toolQuery} onChange={event => setToolQuery(event.target.value)} placeholder={c.searchTools} aria-label={c.searchTools} prefix={<SearchOutlined />} allowClear /><Button icon={<ReloadOutlined />} onClick={refreshTools}>{c.refresh}</Button></div>
             <Table className="service-table" columns={toolColumns} dataSource={filteredTools} size="small" tableLayout="fixed" pagination={{ defaultPageSize: 10, showSizeChanger: true, pageSizeOptions: [10, 25, 50], hideOnSinglePage: true }} scroll={{ x: 620 }} locale={{ emptyText: c.noTools }} />
           </>}</SectionContent> },
-          { key: "deployments", label: locale === "zh-CN" ? "版本与部署" : "Versions and deployments", children: <ServiceDeployments serverId={server.id} locale={locale} /> },
+          ...(remote ? [] : [{ key: "deployments", label: locale === "zh-CN" ? "版本与部署" : "Versions and deployments", children: <ServiceDeployments serverId={server.id} locale={locale} /> },
           { key: "logs", label: c.logs, children: <div className="service-panel-stack">
             <div className="service-panel-toolbar"><Segmented aria-label={c.logs} value={logTab} onChange={value => setLogTab(value as LogTab)} options={[{ value: "logs", label: c.serviceLogs }, { value: "events", label: c.events }, { value: "recovery", label: c.recovery }]} /><Button icon={<ReloadOutlined />} onClick={() => void load(logTab, true)} aria-label={c.refresh} /></div>
             <SectionContent state={states[logTab]} c={c} onRetry={() => void load(logTab, true)}>{data => <>
@@ -279,7 +319,7 @@ export function ServersPage(props: Props) {
               { key: "cache", label: c.runtimeCache, children: <><p className="service-fact-note">{c.cacheHint}</p><SectionContent state={states.cache} c={c} onRetry={() => void load("cache", true)}>{data => <JsonPanel copyLabel={t("copy")} data={data.runtime_cache || {}} maxHeight="" className="service-json" />}</SectionContent></> },
               { key: "diagnostics", label: c.fullDiagnostics, children: <><p className="service-fact-note">{c.diagnosticHint}</p><SectionContent state={states.diagnostics} c={c} onRetry={() => void load("diagnostics", true)}>{data => <div className="service-panel-stack">{(data.failure_hints || []).map(hint => <Alert key={hint.code} showIcon type={hint.severity === "error" ? "error" : hint.severity === "warning" ? "warning" : "info"} title={hint.code} description={hint.message} />)}</div>}</SectionContent></> },
             ]} />
-          </div> },
+          </div> }]),
         ]} />
       </> : <div className="service-unselected"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={c.selectService} /></div>}
     </section>
@@ -298,7 +338,7 @@ export function ServersPage(props: Props) {
         else workspace.current?.querySelector<HTMLElement>('.service-entry[data-active="true"]')?.focus()
       }}>
       {selectedTool && <div className="service-panel-stack">
-        {props.onInvoke && props.visibleTools?.filter(tool => tool.source === "mcp" && asRecord(tool.metadata).server_id === server?.id && (tool.id === selectedTool.raw.id || tool.name === selectedTool.name)).map(tool => <Button key={tool.id} type="primary" onClick={() => props.onInvoke?.(tool.id)}>{locale === "zh-CN" ? "测试工具" : "Test tool"}</Button>)}
+        {props.onInvoke && props.visibleTools?.filter(tool => tool.source === "mcp" && asRecord(tool.metadata).server_id === server?.id && (tool.id === selectedTool.raw.id || (!remote && tool.name === selectedTool.name))).map(tool => <Button key={tool.id} type="primary" onClick={() => props.onInvoke?.(tool.id)}>{locale === "zh-CN" ? "测试工具" : "Test tool"}</Button>)}
         <p className="service-description" style={{ whiteSpace: "normal" }}>{selectedTool.description}</p>
         <h3 className="service-section-title"><CodeOutlined aria-hidden="true" />{c.inputSchema}</h3>
         <JsonPanel copyLabel={t("copy")} data={selectedTool.schema} maxHeight="max-h-[480px]" />

@@ -40,6 +40,7 @@ from lingshu_gate.ports.safe_network_executor import ExecutorReadiness, PHASE_CH
 from lingshu_gate.project_delivery_mcp import ProjectDeliveryMcpService
 from lingshu_gate.project_uploads import ProjectUploadStore
 from lingshu_gate.registry import ToolExecutionError, ToolInvocationContext
+from filesystem_fixtures import make_link
 
 URL = "https://github.com/fixture/project"
 
@@ -161,7 +162,7 @@ def flow(tmp_path):
     lock = {"name": "fixture", "version": "1.0.0", "lockfileVersion": 3, "packages": {"": {"dependencies": {"dep": "1.0.0"}}, "node_modules/dep": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/dep/-/dep-1.0.0.tgz", "integrity": sri(dependency)}}}
     files = {"package.json": json.dumps(package).encode(), "package-lock.json": json.dumps(lock).encode(), "index.mjs": b"export {};"}
     objects = Objects(files)
-    config = NativeExecutorConfig(enabled=True, root=root, image="registry.example.invalid/executor@sha256:" + "a" * 64)
+    config = NativeExecutorConfig(enabled=True, root=root, podman_bin=str(tmp_path / "podman"), image="registry.example.invalid/executor@sha256:" + "a" * 64)
     controller = FixtureController(config, objects)
     transport = Transport(objects, tool, dependency)
     data = tmp_path / "gate"
@@ -214,7 +215,10 @@ def build(flow, upload_id):
 
 
 def test_git_exact_import_tool_prepare_install_build_artifact_and_idempotency(flow):
-    with patch("lingshu_gate.build_deploy._run_command", side_effect=AssertionError("Host project execution is prohibited")):
+    with (
+        patch("lingshu_gate.build_deploy._run_command", side_effect=AssertionError("Host project execution is prohibited")),
+        patch("lingshu_gate.build_preflight._probe_tool", side_effect=AssertionError("隔离执行器不能探测宿主工具版本")),
+    ):
         upload_id = acquire(flow)
         result = build(flow, upload_id)
     assert result["status"] == "success", result
@@ -302,9 +306,12 @@ def test_python_legacy_upload_direct_remains_separate_from_git_or_profile_execut
     assert not flow.controller.calls
 
 
-def test_artifact_secret_and_external_link_rejection_keeps_source_and_old_deployment(flow):
+def test_artifact_secret_and_external_link_rejection_keeps_source_and_old_deployment(flow, tmp_path):
     upload_id = acquire(flow)
-    flow.controller.mutate = lambda root: (root / "external").symlink_to("/etc/passwd")
+    outside = tmp_path / "external"
+    outside.mkdir()
+    (outside / "private").write_text("synthetic-private-data")
+    flow.controller.mutate = lambda root: make_link(root / "external", outside, directory=True)
     result = build(flow, upload_id)
     assert result["status"] == "failed"
     artifact = Path(flow.builds.get_build(result["build_id"])["artifact_dir"])
@@ -352,6 +359,50 @@ def native_input(flow):
     (source / "package.json").write_text(json.dumps(package))
     (source / "package-lock.json").write_bytes(content)
     return source, {"install": {"mode": "direct"}, "npm_registry": "https://registry.npmjs.org/", "package_manager": {"name": "npm", "version": "11.6.0", "lockfile": "package-lock.json", "lockfile_sha256": hashlib.sha256(content).hexdigest()}, "execution": {"build_id": identity, "actor_id": "fixture-actor", "plan_fingerprint": "a" * 64, "source_sha256": "b" * 64}}
+
+
+@pytest.mark.parametrize("conflict", ["transient", "locked", "occupied"])
+def test_windows_output_rename_never_replays_command_and_rolls_back_when_busy(flow, monkeypatch, conflict):
+    source, network = native_input(flow)
+    original = (source / "package.json").read_bytes()
+    flow.executor.prepare_package_manager(tool_preparation("npm", "11.6.0"), network=network,
+                                          material={"proxy": None}, timeout_seconds=120, cancel_requested=lambda: False)
+    rename = Path.rename
+    attempts = []
+
+    def busy(path, destination):
+        if path.name.startswith("native-export-") and destination == source:
+            attempts.append(path)
+            if conflict == "occupied":
+                source.mkdir()
+                (source / "other").write_text("unrelated")
+            if conflict != "transient" or len(attempts) == 1:
+                error = PermissionError("fixture")
+                error.winerror = 5
+                raise error
+        return rename(path, destination)
+
+    monkeypatch.setattr(Path, "rename", busy)
+    def install():
+        return flow.executor.run_command(["npm", "ci"], cwd=source, environment={}, network=network,
+                                         material={"proxy": None}, timeout_seconds=120, cancel_requested=lambda: False)
+    if conflict != "transient":
+        with pytest.raises(PermissionError):
+            install()
+        assert not (source / "node_modules").exists()
+    else:
+        assert install()["returncode"] == 0
+        assert (source / "node_modules/dep/index.js").is_file()
+    assert [item["kind"] for item, _ in flow.controller.calls].count("command") == 1
+    if conflict == "occupied":
+        assert len(attempts) == 1
+        assert (source / "other").read_text() == "unrelated"
+        backup, = source.parent.glob("native-source-*")
+        assert (backup / "package.json").read_bytes() == original
+    else:
+        assert 1 < len(attempts) <= 6
+        assert (source / "package.json").read_bytes() == original
+        assert not list(source.parent.glob("native-*"))
 
 
 @pytest.mark.parametrize("phase", ["tool_acquisition", "dependency_acquisition", "git_acquisition"])
@@ -647,6 +698,42 @@ def test_tool_cache_identity_is_independent_of_each_projects_equivalent_pin(flow
     assert len(list((flow.root / "tools").glob("[a-f0-9]" * 64))) == 1
 
 
+@pytest.mark.parametrize("persistent", [False, True])
+def test_tool_cache_rename_contention_keeps_one_download_and_cleans_unpublished_files(flow, monkeypatch, persistent):
+    network = flow.network.freeze(NetworkSelection(), NetworkSelection())
+    network["execution"] = {"build_id": "a" * 32, "actor_id": "actor-one",
+                            "plan_fingerprint": "a" * 64, "source_sha256": "b" * 64}
+    attempts = []
+    rename = Path.rename
+
+    def busy(path, destination):
+        if path.name.startswith("prepare-") and path.parent == flow.root / "tools":
+            attempts.append(path)
+            if persistent or len(attempts) == 1:
+                error = PermissionError("fixture cache busy")
+                error.winerror = 5
+                raise error
+        return rename(path, destination)
+
+    monkeypatch.setattr(Path, "rename", busy)
+
+    def prepare():
+        flow.executor.prepare_package_manager(tool_preparation("npm", "11.6.0"), network=network,
+                                              material={"proxy": None}, timeout_seconds=120, cancel_requested=lambda: False)
+
+    if persistent:
+        with pytest.raises(PermissionError, match="fixture cache busy"):
+            prepare()
+        assert not list((flow.root / "tools").iterdir())
+        assert not flow.controller.calls
+    else:
+        prepare()
+        assert flow.executor.tools.prepared({"name": "npm", "version": "11.6.0"}).is_dir()
+        assert len(flow.controller.calls) == 1
+    assert 1 < len(attempts) <= 6
+    assert sum(url.endswith("/npm/-/npm-11.6.0.tgz") for url, _ in flow.transport.calls) == 1
+
+
 @pytest.mark.parametrize("algorithm", ["sha256", "sha512"])
 def test_wrong_request_pin_cannot_reuse_valid_global_tool_bytes(flow, algorithm):
     network = flow.network.freeze(NetworkSelection(), NetworkSelection())
@@ -711,7 +798,7 @@ def test_output_root_symlink_never_exports_host_tree(flow, tmp_path):
     (outside / "private.txt").write_text("fixture host data")
     def replace_root(root):
         shutil.rmtree(root)
-        root.symlink_to(outside, target_is_directory=True)
+        make_link(root, outside, directory=True)
     flow.controller.mutate = replace_root
     result = build(flow, upload_id)
     assert result["status"] == "failed"

@@ -80,7 +80,7 @@ def test_diagnostic_environment_matches_original_release_and_retains_all_tests()
 
 
 def _git(path, *arguments):
-    return subprocess.check_output(["git", *arguments], cwd=path, text=True).strip()
+    return subprocess.check_output(["git", *arguments], cwd=path, env=os.environ.copy(), text=True).strip()
 
 
 def _repository(path):

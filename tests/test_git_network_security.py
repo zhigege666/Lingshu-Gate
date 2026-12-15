@@ -297,7 +297,7 @@ def test_git_reanalysis_keeps_explicit_inventory_root_and_detects_real_changes(s
     assert error.value.code == "git_snapshot_changed"
     # The default ZIP analyzer still unwraps nested projects.
     zipped = services.uploads.save_zip(filename="nested.zip", content=services.executor.content)
-    assert zipped["root_dir"].endswith("repository/nested")
+    assert Path(zipped["root_dir"]).parts[-2:] == ("repository", "nested")
 
 
 def test_http_successful_git_plan_has_secret_safe_actor_digest_audit(services):

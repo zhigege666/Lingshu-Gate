@@ -222,6 +222,8 @@ def test_d02_real_failed_build_preserves_service_then_artifact_replace_and_rollb
         assert initial["artifact_version"] == "v1"
         old_manifest = state.mcp_config_store.load_manifest(server_id).model_dump(mode="json", exclude={"manifest_path"})
         failed_build = build_archive("broken-v2", fail=True)
+        # 要证明运行了故意失败的脚本，工具缺失或版本探测失败不能冒充构建失败。
+        assert [step["returncode"] for step in failed_build["steps"]] == [7]
         after_failure = snapshot()
         assert after_failure == initial  # Same live process, artifact path and values.
         assert state.mcp_config_store.load_manifest(server_id).model_dump(mode="json", exclude={"manifest_path"}) == old_manifest

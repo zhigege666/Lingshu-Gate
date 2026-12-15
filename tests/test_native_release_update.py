@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from filesystem_fixtures import posix_launcher_modes
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = importlib.util.spec_from_file_location("extract_native", ROOT / "scripts/release/extract_native.py")
@@ -127,7 +128,7 @@ class NativeReleaseUpdateTests(unittest.TestCase):
 
     def test_failed_candidate_version_probe_keeps_original_and_no_marker(self):
         self.bad_binary = True
-        with self.assertRaisesRegex(ValueError, "expected Gate version"):
+        with posix_launcher_modes(self.base), self.assertRaisesRegex(ValueError, "expected Gate version"):
             self.install()
         self.assertFalse((self.cache / "active.json").exists())
 

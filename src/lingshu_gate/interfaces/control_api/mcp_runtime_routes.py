@@ -31,18 +31,23 @@ def register_mcp_runtime_routes(
         "/v1/mcp/servers",
         response_model=McpServerListResponse,
         tags=["mcp"],
-        dependencies=[Depends(require_operations_manager)],
     )
-    def list_mcp_servers() -> McpServerListResponse:
-        return mcp_runtime.list_servers()
+    def list_mcp_servers(principal: AuthPrincipal = Depends(require_operations_manager)) -> McpServerListResponse:
+        result = mcp_runtime.list_servers()
+        if access_store.node_links is not None:
+            result.servers.extend(access_store.node_links.remote_servers(principal))
+        return result
 
     @app.get(
         "/v1/mcp/servers/{server_id}",
         response_model=McpServerStatusResponse,
         tags=["mcp"],
-        dependencies=[Depends(require_operations_manager)],
     )
-    def get_mcp_server(server_id: str) -> McpServerStatusResponse:
+    def get_mcp_server(server_id: str, principal: AuthPrincipal = Depends(require_operations_manager)) -> McpServerStatusResponse:
+        if access_store.node_links is not None:
+            for remote in access_store.node_links.remote_servers(principal):
+                if remote.id == server_id:
+                    return remote
         try:
             return mcp_runtime.get_server(server_id)
         except KeyError as exc:

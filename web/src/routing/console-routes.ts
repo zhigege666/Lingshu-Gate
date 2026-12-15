@@ -6,6 +6,7 @@ import {
   Gauge,
   HardDrive,
   KeyRound,
+  Network,
   Play,
   Rocket,
   ScrollText,
@@ -26,6 +27,7 @@ export const CONSOLE_VIEW_IDS = [
   "myServers",
   "myConnections",
   "connectionInfrastructure",
+  "nodeLinks",
   "myInvocations",
   "configs",
   "servers",
@@ -60,6 +62,7 @@ export type ConsoleRouteDefinition = {
   section: NavigationSectionKey
   hidden?: boolean
   requiresAuthentication?: boolean
+  requiresAdminSession?: boolean
 }
 
 const VIEW_SET = new Set<string>(CONSOLE_VIEW_IDS)
@@ -88,6 +91,7 @@ export const CONSOLE_ROUTES = [
   { id: "runtimeCache", label: { source: "navigation", key: "maintenance" }, icon: HardDrive, permission: "operations.manage", section: "access" },
   { id: "systemSettings", label: { source: "navigation", key: "systemSettings" }, icon: Settings, permission: "system_settings.manage", section: "access" },
   { id: "connectionInfrastructure", label: { source: "navigation", key: "connectionInfrastructure" }, icon: Server, permission: "external_connections.manage", section: "access" },
+  { id: "nodeLinks", label: { source: "navigation", key: "nodeLinks" }, icon: Network, permission: "system_settings.manage", section: "access", requiresAuthentication: true, requiresAdminSession: true },
   { id: "myConnections", label: { source: "navigation", key: "myConnections" }, icon: Fingerprint, permission: "credentials.manage.self", section: "personal", requiresAuthentication: true },
   { id: "myInvocations", label: { source: "navigation", key: "myInvocations" }, icon: ScrollText, permission: "console.view", section: "personal", requiresAuthentication: true },
   { id: "personalTokens", hidden: true, label: { source: "navigation", key: "tokens" }, icon: KeyRound, permission: "credentials.manage.self", section: "personal", requiresAuthentication: true },

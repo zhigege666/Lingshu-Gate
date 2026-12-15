@@ -29,11 +29,17 @@ def register_tool_routes(
 ) -> None:
     """Register authenticated tool catalog and invocation routes."""
 
+    def display(tool: ToolDefinition) -> ToolDefinition:
+        if not tool.metadata.get("origin_node_id"):
+            return tool
+        return tool.model_copy(update={"metadata": {key: value for key, value in tool.metadata.items()
+            if key not in {"origin_binding", "origin_revision", "origin_tool_id", "private_only"}}})
+
     @app.get("/v1/tools", response_model=list[ToolDefinition], tags=["tools"])
     def list_tools(
         principal: AuthPrincipal = Depends(require_authenticated),
     ) -> list[ToolDefinition]:
-        return access_store.visible_tools(principal, registry.list_definitions())
+        return [display(tool) for tool in access_store.visible_tools(principal, registry.list_definitions())]
 
     @app.get(
         "/v1/tools/{tool_id}",
@@ -52,7 +58,7 @@ def register_tool_routes(
                     status_code=404,
                     detail=f"Tool not found: {tool_id}",
                 )
-            return visible[0]
+            return display(visible[0])
         except ToolNotFoundError as exc:
             raise HTTPException(
                 status_code=404,

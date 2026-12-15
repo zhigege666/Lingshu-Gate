@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import stat
 import subprocess
 import sys
@@ -19,7 +18,7 @@ from lingshu_gate.adapters.native_executor.journal import JobJournal
 from lingshu_gate.native_executor_config import NativeExecutorConfig
 from lingshu_gate.ports.safe_network_executor import PHASE_CHECKS, ROOTLESS_CHECKS, ExecutorReadiness, SafeExecutionCancelled
 from lingshu_gate.registry import ToolExecutionError
-from lingshu_gate.safe_files import open_regular_file
+from lingshu_gate.safe_files import is_reparse_point, open_regular_file, remove_frozen_tree
 
 CID = re.compile(r"^[0-9a-f]{64}$")
 MEMORY = 1024 * 1024 * 1024
@@ -32,9 +31,17 @@ def reject(code: str, message: str) -> NoReturn:
 
 
 def secure_directory(path: Path) -> None:
+    if sys.platform != "linux":
+        reject("unsupported_platform_linux_required", "Native executor requires Linux")
     info = path.lstat()
     if path.resolve() != path or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         reject("executor_directory_unsafe", "Executor directories require owned, non-linked mode 0700 provisioning")
+
+
+def _runner_user() -> str:
+    if sys.platform != "linux":
+        reject("unsupported_platform_linux_required", "Native executor requires Linux")
+    return f"{os.getuid()}:{os.getgid()}"
 
 
 def _bounded_paths(root: Path) -> Iterator[Path]:
@@ -86,6 +93,8 @@ class PodmanController:
         self.node_version = ""
 
     def _cli(self, arguments: list[str], *, timeout: float = 10, allow_failure: bool = False) -> bytes:
+        if sys.platform != "linux":
+            reject("unsupported_platform_linux_required", "Native executor requires Linux")
         import pwd
         account = pwd.getpwuid(os.getuid())
         environment = {"PATH": "/usr/bin:/bin", "HOME": account.pw_dir, "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}", "LANG": "C.UTF-8"}
@@ -178,6 +187,8 @@ class PodmanController:
         raise InterruptedError("executor_whole_group_termination_unknown")
 
     def _quota(self) -> bool:
+        if sys.platform != "linux":
+            return False
         # Require a separately provisioned bounded tmpfs, not an unbounded
         # writable host directory or an optimistic free-space check.
         for line in Path("/proc/self/mountinfo").read_text().splitlines():
@@ -323,7 +334,7 @@ class PodmanController:
 
     def _create(self, job: dict[str, Any], directory: Path, mounts: dict[str, Path]) -> str:
         # The caller never supplies image, host path, flags or shell commands.
-        arguments = ["create", "--pull=never", "--name=" + job["name"], "--label=io.lingshu-gate.job=" + job["digest"], "--network=none", "--pid=private", "--ipc=private", "--uts=private", "--cgroupns=private", "--userns=keep-id", f"--user={os.getuid()}:{os.getgid()}", "--cgroups=enabled", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only", "--read-only-tmpfs=false", "--image-volume=ignore", "--unsetenv-all", "--restart=no", "--health-cmd=none", f"--memory={MEMORY}", f"--memory-swap={MEMORY}", "--cpus=1", f"--pids-limit={PIDS}", "--ulimit=nofile=256:256", "--http-proxy=false", "--log-driver=none", "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=67108864", "--workdir=/work", "--env=PATH=/tool/shims:/usr/local/bin:/usr/bin:/bin", "--env=HOME=/tmp/gate-home", "--entrypoint=/usr/bin/python3"]
+        arguments = ["create", "--pull=never", "--name=" + job["name"], "--label=io.lingshu-gate.job=" + job["digest"], "--network=none", "--pid=private", "--ipc=private", "--uts=private", "--cgroupns=private", "--userns=keep-id", "--user=" + _runner_user(), "--cgroups=enabled", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only", "--read-only-tmpfs=false", "--image-volume=ignore", "--unsetenv-all", "--restart=no", "--health-cmd=none", f"--memory={MEMORY}", f"--memory-swap={MEMORY}", "--cpus=1", f"--pids-limit={PIDS}", "--ulimit=nofile=256:256", "--http-proxy=false", "--log-driver=none", "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=67108864", "--workdir=/work", "--env=PATH=/tool/shims:/usr/local/bin:/usr/bin:/bin", "--env=HOME=/tmp/gate-home", "--entrypoint=/usr/bin/python3"]
         mounted = {"/work": directory / "output", "/gate-control": directory / "control", "/gate-runner.py": Path(__file__).with_name("runner.py"), "/request.json": directory / "request.json", **mounts}
         for destination, source in mounted.items():
             if "," in str(source) or not source.is_absolute() or source.is_symlink():
@@ -459,10 +470,13 @@ class PodmanController:
     @staticmethod
     def _freeze(root: Path) -> None:
         for parent, folders, files in os.walk(root, followlinks=False):
+            if sys.platform == "win32":
+                folders[:] = [name for name in folders if not is_reparse_point((Path(parent) / name).lstat())]
             for name in files + folders:
                 path = Path(parent) / name
-                if not path.is_symlink():
-                    path.chmod(path.stat().st_mode & 0o555)
+                info = path.lstat()
+                if not stat.S_ISLNK(info.st_mode) and not is_reparse_point(info):
+                    path.chmod(info.st_mode & 0o555)
         root.chmod(0o500)
 
     @staticmethod
@@ -511,13 +525,7 @@ class PodmanController:
             reject("executor_cleanup_path_rejected", "Terminal sandbox cleanup path is unsafe")
         # Frozen directories become writable only after all resources terminated.
         try:
-            for parent, folders, _ in os.walk(path.parent, followlinks=False):
-                Path(parent).chmod(0o700)
-                for name in folders:
-                    item = Path(parent) / name
-                    if not item.is_symlink():
-                        item.chmod(0o700)
-            shutil.rmtree(path.parent)
+            remove_frozen_tree(path.parent)
             self.journal.mark_cleaned(job["key"])
         except OSError:
             self.missing.append("job_workspace_cleanup_incomplete")

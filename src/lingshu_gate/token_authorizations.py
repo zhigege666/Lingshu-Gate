@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from lingshu_gate.access_control import AccessControlStore, AccessDeniedError
 from lingshu_gate.application.console_session_security import live_console_session
 from lingshu_gate.auth import AuthPrincipal, AuthStore, _is_expired, hash_secret, iso_now
+from lingshu_gate.domain.node_origin import is_linked_server, origin_fields
 from lingshu_gate.mcp_authorization_policy import bind_server_policies, server_binding, tool_snapshot
 from lingshu_gate.observability_store import ObservabilityStore
 from lingshu_gate.registry import RegistrySnapshotCapacityError, ToolRegistry
@@ -159,7 +160,7 @@ class TokenAuthorizationStore:
                 continue
             name = tool.metadata.get("server_name") or server_id
             servers.setdefault(server_id, {"server_id": server_id, "server_name": name,
-                                           "server_binding": binding, "tool_count": 0})
+                                           "server_binding": binding, "tool_count": 0, **origin_fields(tool.metadata)})
             if len(servers) > 100:
                 raise HTTPException(409, detail="authorization_catalog_limit")
             classification = classifications.get((server_id, tool.id))
@@ -170,7 +171,8 @@ class TokenAuthorizationStore:
                 continue
             access = classification["effective_access"]
             catalog[tool.id] = {"id": tool.id, "name": tool.name, "server_id": server_id, "server_name": name,
-                                "access": access, "snapshot": tool_snapshot(tool, classification), "server_binding": binding}
+                                "access": access, "snapshot": tool_snapshot(tool, classification),
+                                "server_binding": binding, **origin_fields(tool.metadata)}
             servers[server_id]["tool_count"] += 1
             if len(catalog) > 5000:
                 raise HTTPException(409, detail="authorization_catalog_limit")
@@ -280,6 +282,10 @@ class TokenAuthorizationStore:
                 raise ValueError("tool_scope_exceeds_function_permissions")
         for policy in policies:
             required = "tools.read" if policy["access"] == "read" else "tools.invoke"
+            if (is_linked_server(policy["server_id"]) and policy != previous_policies.get(policy["server_id"])
+                    and (self.access.node_links is None or not self.access.node_links.can_grant(
+                        policy["server_id"], "", policy["access"]))):
+                raise ValueError("server_scope_exceeds_node_share")
             if required not in scopes and "*" not in scopes:
                 raise ValueError("server_scope_exceeds_function_permissions")
             # 持续授权不能通过猜测服务 ID 获得本人不可见服务。

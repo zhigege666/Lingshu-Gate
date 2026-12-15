@@ -2,7 +2,7 @@
 
 自托管 MCP 网关：连接工具，限定谁可以调用，并记录调用结果。
 
-[English](README.md) · [下载 0.5.14](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.14) · [开始使用](docs/zh-CN/getting-started.md) · [文档](docs/zh-CN/README.md) · [安全](SECURITY.zh-CN.md)
+[English](README.md) · [下载 0.5.15](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.15) · [开始使用](docs/zh-CN/getting-started.md) · [文档](docs/zh-CN/README.md) · [安全](SECURITY.zh-CN.md)
 
 <img src="docs/images/console/zh-CN/v0.5.0-discovery.png" alt="Lingshu Gate 0.5.0：每条授权的固定工具、逻辑组和有界文本预览" width="1200">
 
@@ -30,7 +30,7 @@
 
 ### 已发布 Docker 本机试用
 
-校验并解压 `lingshu-gate-v0.5.14-docker-compose.tar.gz`，进入该目录后执行：
+校验并解压 `lingshu-gate-v0.5.15-docker-compose.tar.gz`，进入该目录后执行：
 
 ```bash
 cp .env.quickstart.example .env.quickstart
@@ -64,6 +64,16 @@ uv run lingshu-gate
 [内置 demo 流程](docs/zh-CN/first-call.md)不需要外部服务账号或桌面 MCP 客户端。启动独立内存 demo，在 Gate 中接入，审核并发布三个工具，创建独立只读调用者，再使用实际返回的引用和修订完成 `tools/list → gate_catalog_search → gate_tool_describe → gate_tool_invoke`。
 
 核对成功审计、写入拒绝且计数不变、错误修订拒绝、demo 停止/恢复和调用者撤销。Gate 启动、工具发现、分类确认、发布分别进行；访问仍须同时满足资源权限和 token scope。
+
+## 0.5.15 — 节点互联
+
+客户端只连接一台 Gate，就能使用其他节点共享的 MCP 服务。任意节点都可以作为入口，用户只需在入口节点拥有账号。
+
+- 管理员与各提供方直接配对并核对指纹。优先使用同区域局域网，其次使用组网。公网和中继需明确启用。
+- 提供方选择共享范围，入口管理员为本机用户分配权限。用户仍在「我的授权」中为客户端选择本地和远程服务。
+- 先升级各参与节点，再配置互联。保存节点身份后，将该节点的数据库与 `data_dir/node-identity.key` 配套备份。
+
+参见[节点互联](docs/zh-CN/node-links.md)、[更新记录](CHANGELOG.zh-CN.md)和[双语发行说明](packaging/release-notes.md)。
 
 ## 0.5.14 — 可配置的 API 令牌回显
 
@@ -146,6 +156,7 @@ flowchart TB
 |---|---|---|
 | MCP 聚合网关与传输 | 统一认证的 Model Context Protocol 入口；无状态 JSON `/mcp`、Streamable HTTP 远程 MCP、原生 stdio、明确版本与有界旧协议协商。聚合工具，不提供通用 resource/prompt 托管。 | [指南](docs/zh-CN/mcp-gateway.md) |
 | MCP 分组与实例会话 | 逻辑分组引用已有实例，不复制凭据且不自动授权；合同分区与连接绑定的实例会话。 | [指南](docs/zh-CN/mcp-groups.md) |
+| 节点互联 | 客户端只连就近的一台 Gate。管理员配对节点并共享 MCP，优先走内网，按原有账号和令牌流程授权。 | [指南](docs/zh-CN/node-links.md) |
 | 按需工具发现 | 默认七个入口，包含只读的超时结果查询；最多 20 个有权固定工具/分组及可选文本结果分页；每条授权保持独立范围。 | [指南](docs/zh-CN/on-demand-tools.md) |
 | 超时结果查询 — 开发中 | 结构化 MCP 超时信息；符合条件的共享 stdio 调用可凭身份绑定的短期句柄查询晚到响应。不重放或取消调用，不确认远端退出状态，不跨 Gate 重启恢复。 | [指南](docs/zh-CN/on-demand-tools.md#超时请求结果查询) |
 | 参数限制 | 对实际参数执行等值、候选集合、数值范围和字符串前缀限制，纯预览、版本化保存与原子审计。 | [指南](docs/zh-CN/argument-policies.md) |
@@ -243,6 +254,7 @@ Core 管理的凭据加密保存；辅助进程使用独立受保护本地凭据
 
 - [MCP 网关、协议、工具权限与文件引用](docs/zh-CN/mcp-gateway.md)
 - [MCP 分组与路由适配](docs/zh-CN/mcp-groups.md)
+- [节点互联与跨节点 MCP 共享](docs/zh-CN/node-links.md)
 - [按需工具发现模式](docs/zh-CN/on-demand-tools.md)
 - [用户、配置、凭据与运行策略](docs/zh-CN/configuration.md)
 - [业务账号与 agent-browser 绑定](docs/zh-CN/business-credentials.md)

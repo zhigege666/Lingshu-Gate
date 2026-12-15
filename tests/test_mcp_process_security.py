@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -248,7 +249,7 @@ class McpProcessSecurityTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             root = Path(temp_dir)
-            guard = root / "trusted-docker-guard"
+            guard = root / ("trusted-docker-guard.exe" if os.name == "nt" else "trusted-docker-guard")
             guard.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             guard.chmod(0o755)
             settings = Settings(

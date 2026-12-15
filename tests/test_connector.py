@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import socket
 import threading
 import time
@@ -17,7 +18,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route, WebSocketRoute
 
-from lingshu_gate.service_io import ServiceConfigError, canonical
+from lingshu_gate.service_io import ServiceConfigError, canonical, private_write, secret_file
 from lingshu_gate.connector_agent import ConnectorAgent, NoRedirectConnect
 from lingshu_gate.connector_protocol import (
     AgentConfig, AgentTarget, ConnectorIdentity, RelayConfig, RelayRequest, RelayResponse, SseReply, encode_body, parse_model,
@@ -54,9 +55,21 @@ def listener(factory):
 
 def private(tmp_path, name, value):
     path = tmp_path / name
-    path.write_text(value)
-    path.chmod(0o600)
+    private_write(path, value.encode())
     return str(path)
+
+
+def test_private_file_round_trip_and_inherited_permissions_are_rejected(tmp_path):
+    private_path = tmp_path / "protected"
+    private_write(private_path, b"synthetic-token")
+    assert secret_file(private_path) == "synthetic-token"
+    ordinary = tmp_path / "ordinary"
+    ordinary.write_bytes(b"synthetic-token")
+    if os.name == "posix":
+        ordinary.chmod(0o644)
+    with pytest.raises(ServiceConfigError) as rejected:
+        secret_file(ordinary)
+    assert rejected.value.code == ("private_file_acl_unavailable" if os.name == "nt" else "credential_file_permissions")
 
 
 @pytest.fixture

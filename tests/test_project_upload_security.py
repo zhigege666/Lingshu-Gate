@@ -53,6 +53,15 @@ def test_zip_rejects_cross_platform_unsafe_paths(tmp_path: Path, member_name: st
     assert list(store.root.iterdir()) == []
 
 
+def test_zip_rejects_backslash_before_platform_normalization(tmp_path: Path) -> None:
+    store = ProjectUploadStore(SQLiteDatabase("", tmp_path), tmp_path)
+    # 写入器也可能转换分隔符，直接替换同长度的本地文件头和中央目录名称。
+    archive = _zip_bytes(("folder/file.txt", b"payload")).replace(b"folder/file.txt", b"folder\\file.txt")
+    with pytest.raises(ValueError, match="unsafe zip path"):
+        store.save_zip(filename="unsafe.zip", content=archive)
+    assert list(store.root.iterdir()) == []
+
+
 def test_zip_rejects_casefold_and_file_ancestor_aliases(tmp_path: Path) -> None:
     store = ProjectUploadStore(SQLiteDatabase("", tmp_path), tmp_path)
 

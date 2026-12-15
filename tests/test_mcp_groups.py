@@ -726,8 +726,8 @@ def test_catalog_rechecks_current_authority_after_waiting_for_configuration_lock
 def test_cold_selected_metadata_does_not_hold_configuration_write_lock(gate):
     reached, release = threading.Event(), threading.Event()
     load = gate["configs"]._load_manifest
-    def slow_read(path):
-        result = load(path)
+    def slow_read(path, *, scan_root=None):
+        result = load(path, scan_root=scan_root)
         if threading.current_thread().name.startswith("metadata-reader") and not reached.is_set():
             reached.set()
             assert release.wait(3), "Cold reader must be released within the test budget"

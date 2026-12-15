@@ -2,9 +2,10 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from "react"
 import { Button, Checkbox, Input, Radio, Segmented, Table, Tag, Tooltip } from "antd"
 import { InfoCircleOutlined } from "@ant-design/icons"
 import { toolFilter, type OAuthTool } from "./oauth-api"
-import { mcpSelectionGroups, selectCurrentTools, selectMcpTools, type OAuthMcpGroup, type ScopeSelectionMode } from "./oauth-tool-selection"
+import { serviceOrigin } from "@/features/service-origin"
+import { canSelectTool, mcpSelectionGroups, selectCurrentTools, selectMcpTools, type OAuthMcpGroup, type ScopeSelectionMode } from "./oauth-tool-selection"
 import { OAuthMcpFilter } from "./oauth-mcp-filter"
-import { OAuthToolIdentity } from "./oauth-tool-identity"
+import { OAuthServiceIdentity, OAuthToolIdentity } from "./oauth-tool-identity"
 
 /** Consent and grant reduction share a bounded searchable scope list.
  * Callers own authorization, snapshot freshness, mutation and confirmations.
@@ -21,9 +22,9 @@ export function OAuthToolPicker({ tools, selected, onChange, zh, disabled = fals
   useEffect(() => { setMode("custom") }, [eligibleTools])
   const filtered = useMemo(() => toolFilter(tools, query, server, access), [tools, query, server, access])
   const servers = useMemo(() => {
-    const names = new Map<string, string | null>()
-    for (const tool of tools) if (!names.get(tool.server_id)) names.set(tool.server_id, tool.server_name || null)
-    return [...names].sort(([a], [b]) => a.localeCompare(b))
+    const names = new Map<string, OAuthTool>()
+    for (const tool of tools) if (!names.get(tool.server_id)?.server_name) names.set(tool.server_id, tool)
+    return [...names].sort(([a], [b]) => a.localeCompare(b)).map(([id, tool]) => ({ id, name: tool.server_name, ...serviceOrigin(tool) }))
   }, [tools])
   const shownPage = Math.min(page, Math.max(1, Math.ceil(filtered.length / 50)))
   const selectedIds = useMemo(() => new Set(selected), [selected])
@@ -50,7 +51,7 @@ export function OAuthToolPicker({ tools, selected, onChange, zh, disabled = fals
     </div>}
     <div className="oauth-filters">
       <Input aria-label={zh ? "搜索当前范围内的工具" : "Search tools in the current scope"} placeholder={zh ? "搜索工具名称、ID 或 MCP" : "Search tool name, ID or MCP"} allowClear value={query} disabled={disabled} onChange={event => { setQuery(event.target.value); setPage(1) }} />
-      <OAuthMcpFilter choices={servers.map(([id, name]) => ({ id, name }))} value={server} disabled={disabled} zh={zh} onChange={value => { setServer(value); setPage(1) }} />
+      <OAuthMcpFilter choices={servers} value={server} disabled={disabled} zh={zh} onChange={value => { setServer(value); setPage(1) }} />
       <Segmented aria-label={zh ? "按读写权限筛选" : "Filter by access"} value={access} disabled={disabled} onChange={value => { setAccess(String(value)); setPage(1) }} options={[{ value: "", label: zh ? "全部" : "All" }, { value: "read", label: zh ? "只读" : "Read" }, { value: "write", label: zh ? "写入" : "Write" }]} />
     </div>
     <div className="oauth-selection"><span role="status" title={selectionSummary}>{selectionSummary}</span><div className="oauth-actions">{bulkActions && !readOnly && <Radio.Group aria-label={zh ? "范围显示方式" : "Scope view"} value={view} disabled={disabled} onChange={event => { setView(event.target.value); setPage(1) }} options={[{ value: "groups", label: zh ? "MCP 整组" : "MCP groups" }, { value: "tools", label: zh ? "具体工具" : "Tools" }]} />}<Button type={bulkActions ? "text" : "default"} disabled={disabled || (!query && !server && !access && page === 1)} onClick={() => { setQuery(""); setServer(""); setAccess(""); setPage(1) }}>{zh ? "重置筛选" : "Reset filters"}</Button>{!readOnly && !compact && <Button type={bulkActions ? "text" : "default"} disabled={disabled || !selected.length} onClick={() => change([])}>{zh ? "清空选择" : "Clear selection"}</Button>}</div></div>
@@ -58,12 +59,12 @@ export function OAuthToolPicker({ tools, selected, onChange, zh, disabled = fals
       locale={{ emptyText: eligibleTools === null ? zh ? "可授权目录尚未读取，请刷新范围。" : "The available catalog has not been loaded. Refresh the scope." : zh ? "没有匹配的可授权 MCP。" : "No matching available MCPs." }}
       pagination={{ current: groupPage, pageSize: 15, showSizeChanger: false, onChange: setPage, showTotal: (total, range) => `${range[0]}–${range[1]} / ${total}` }}
       columns={[{ title: zh ? "选择" : "Select", width: 70, render: (_, group) => <Checkbox aria-label={zh ? `选择 MCP ${group.id} 的全部当前可授权工具` : `Select all current available tools in MCP ${group.id}`} disabled={disabled} checked={group.selectedCount === group.tools.length} indeterminate={group.selectedCount > 0 && group.selectedCount < group.tools.length} onChange={event => change(selectMcpTools(selected, group, event.target.checked, tools))} /> },
-        { title: "MCP", render: (_, group) => <div className="oauth-wrap">{group.name || (zh ? "名称未提供" : "Name unavailable")}<div className="oauth-muted">{group.id}</div></div> },
+        { title: "MCP", render: (_, group) => <OAuthServiceIdentity server={group.tools[0]} zh={zh} /> },
         { title: zh ? "已选 / 可授权" : "Selected / available", width: 170, render: (_, group) => `${group.selectedCount} / ${group.tools.length}` },
         { title: zh ? "权限" : "Access", width: 180, render: (_, group) => <>{zh ? `只读 ${group.readCount} · 写入 ${group.writeCount}` : `${group.readCount} read · ${group.writeCount} write`}</> },
         { title: zh ? "工具" : "Tools", width: 130, render: (_, group) => <Button type="link" size="small" disabled={disabled} onClick={() => { setServer(group.id); setQuery(""); setAccess(""); setView("tools"); setPage(1) }}>{zh ? "查看工具" : "View tools"}</Button> }]} /> : <Table<OAuthTool> rowKey="id" size="small" dataSource={filtered} tableLayout="fixed" scroll={tableScroll} locale={{ emptyText: zh ? "当前范围没有匹配工具。清除筛选或重新检查权限。" : "No matching tools in this scope. Clear filters or review permissions." }}
       pagination={{ current: shownPage, pageSize: 50, showSizeChanger: false, onChange: setPage, showTotal: (total, range) => `${range[0]}–${range[1]} / ${total}` }}
-      rowSelection={readOnly ? undefined : { selectedRowKeys: selected, preserveSelectedRowKeys: true, onChange: keys => change(keys.map(String)), getCheckboxProps: tool => ({ disabled: disabled || (tool.currently_authorized === false && !selectedIds.has(tool.id)) }), columnTitle: node => <span aria-label={zh ? "选择本页" : "Select page"}>{node}</span> }}
-      columns={[{ title: "MCP", dataIndex: "server_id", width: compact ? 180 : 170, render: (id, tool) => compact ? <span className="oauth-mcp-cell" title={`${tool.server_name || ""} ${id}`}>{id}</span> : <div className="oauth-wrap">{tool.server_name || (zh ? "名称未提供" : "Name unavailable")}<div className="oauth-muted">{id}</div></div> }, { title: zh ? "工具" : "Tool", dataIndex: "name", render: (name, tool) => compact ? <OAuthToolIdentity tool={tool} zh={zh} /> : <div className="oauth-wrap">{name}<div className="oauth-muted">{tool.id}</div></div> }, { title: zh ? "权限" : "Access", dataIndex: "access", width: compact ? 160 : 110, render: (value, tool) => <><Tag color={value === "write" ? "orange" : "blue"}>{value === "write" ? zh ? "写入" : "Write" : zh ? "只读" : "Read"}</Tag>{tool.currently_authorized === false && <span className="oauth-muted">{zh ? "当前不可用" : "Unavailable"}</span>}</> }]} />}
+      rowSelection={readOnly ? undefined : { selectedRowKeys: selected, preserveSelectedRowKeys: true, onChange: keys => change(keys.map(String)), getCheckboxProps: tool => ({ disabled: disabled || (!canSelectTool(tool) && !selectedIds.has(tool.id)) }), columnTitle: node => <span aria-label={zh ? "选择本页" : "Select page"}>{node}</span> }}
+      columns={[{ title: "MCP", dataIndex: "server_id", width: compact ? 180 : 170, render: (_, tool) => <OAuthServiceIdentity server={tool} zh={zh} compact={compact} /> }, { title: zh ? "工具" : "Tool", dataIndex: "name", render: (name, tool) => compact ? <OAuthToolIdentity tool={tool} zh={zh} /> : <div className="oauth-wrap">{name}<div className="oauth-muted">{tool.id}</div></div> }, { title: zh ? "权限" : "Access", dataIndex: "access", width: compact ? 160 : 110, render: (value, tool) => <><Tag color={value === "write" ? "orange" : "blue"}>{value === "write" ? zh ? "写入" : "Write" : zh ? "只读" : "Read"}</Tag>{!canSelectTool(tool) && <span className="oauth-muted">{zh ? "当前不可用" : "Unavailable"}</span>}</> }]} />}
   </section>
 }

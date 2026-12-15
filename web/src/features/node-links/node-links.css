@@ -1,0 +1,27 @@
+.node-links-editor.gate-dialog {
+  --dialog-width: min(1100px, calc(100vw - var(--dialog-edge) * 3));
+  overflow-wrap: anywhere;
+}
+.link-profile, .link-route-address {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--field-gap);
+}
+.link-route {
+  display: grid;
+  min-width: 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid hsl(var(--border));
+  gap: var(--space-2);
+}
+.link-route-address {
+  --form-label-width: 90px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.link-route-address .ant-input-number { min-width: 110px; }
+.link-table .ant-table-cell, .node-links-editor .ant-table-cell { overflow-wrap: anywhere; }
+.link-table .link-actions .ant-btn { min-width: 0; padding-inline: var(--space-2); }
+@media (max-width: 900px) {
+  .link-profile, .link-route-address { grid-template-columns: minmax(0, 1fr); }
+  .node-links-editor.gate-dialog { --dialog-width: calc(100vw - var(--dialog-edge) * 2); }
+}

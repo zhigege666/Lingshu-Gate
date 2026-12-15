@@ -1026,9 +1026,11 @@ def _scan_artifacts(repository_root: Path, artifact_paths: Sequence[Path]) -> li
 def _run_git(
     root: Path, arguments: Sequence[str], *, text: bool = False
 ) -> subprocess.CompletedProcess[bytes] | subprocess.CompletedProcess[str]:
+    # Windows 进程环境可能丢失空值，显式传递完整的 Git 配置键值对。
     return subprocess.run(
         ["git", *arguments],
         cwd=root,
+        env=os.environ.copy(),
         check=False,
         capture_output=True,
         text=text,

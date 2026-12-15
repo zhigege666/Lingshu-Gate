@@ -1,7 +1,8 @@
 import { queryString, request } from "@/api/http"
+import type { ServiceOrigin } from "@/features/service-origin"
 import type { ObservabilityEvent, ObservabilityLog } from "@/api/observability"
 
-export type McpServer = {
+export type McpServer = ServiceOrigin & {
   id: string
   name?: string | null
   enabled: boolean

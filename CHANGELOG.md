@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.15
+
+- Add opt-in Node links with peer verification, LAN-first routing, per-service sharing and source labels in existing user and token authorization flows. Clients can use one Gate endpoint for multiple explicitly linked providers.
+- Add SQLite migration `0027_node_links`. Back up `data_dir/node-identity.key` with the database once configured. See [Node links](docs/node-links.md) for the HPKE requirement, recovery and private network boundaries.
+- Resolve the configuration directory once per scan while validating each manifest individually. This reduces the time spent refreshing large MCP catalogs.
+- Improve Windows handling of private files, process locks, temporary directory publication and package manager lookup. Reject unsafe archive names and directory junctions during packaging.
+
 ## 0.5.14
 
 - Add a default-enabled system setting for API token recovery. Newly created tokens retain hash-based authentication and store a separate encrypted recovery copy; only the owner's active Console session can recover an active token.

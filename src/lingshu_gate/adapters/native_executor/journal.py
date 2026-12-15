@@ -1,8 +1,10 @@
 """Durable single-owner phase journal. Unknown work is never dispatched again."""
 from __future__ import annotations
 
+import errno
 import json
 import sqlite3
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -17,16 +19,31 @@ from lingshu_gate.adapters.native_executor.pending import PendingDNS
 
 class JobJournal:
     def __init__(self, root: Path) -> None:
-        import fcntl
         self._mutex = threading.RLock()
         self._active_trusted: set[str] = set()
         self._pending_dns: dict[str, threading.Thread] = {}
         self._lease = (root / "owner.lock").open("a+b")
         try:
-            fcntl.flock(self._lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            if sys.platform == "win32":
+                import msvcrt
+                # 锁定固定的首字节，空文件也允许在文件尾之后取得非阻塞区间锁。
+                self._lease.seek(0)
+                msvcrt.locking(self._lease.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self._lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
             self._lease.close()
+            if error.errno not in (errno.EAGAIN, errno.EACCES):
+                raise
             raise ToolExecutionError("executor_owner_busy", "Executor journal already has a live owner") from None
+        try:
+            self._open_database(root)
+        except BaseException:
+            self.close()
+            raise
+
+    def _open_database(self, root: Path) -> None:
         self.connection = sqlite3.connect(root / "jobs.sqlite3", check_same_thread=False)
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA journal_mode=WAL")
@@ -120,7 +137,9 @@ class JobJournal:
                 self._active_trusted.discard(key)
 
     def close(self) -> None:
-        import fcntl
-        self.connection.close()
-        fcntl.flock(self._lease, fcntl.LOCK_UN)
-        self._lease.close()
+        try:
+            if hasattr(self, "connection"):
+                self.connection.close()
+        finally:
+            # 两种平台均在关闭文件时释放独占锁，初始化失败也不能遗留锁。
+            self._lease.close()

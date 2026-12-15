@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import sqlite3
 from dataclasses import replace
 from pathlib import PureWindowsPath
 from unittest.mock import patch
@@ -23,7 +25,7 @@ def config(tmp_path):
     root = tmp_path / "executor"
     root.mkdir(mode=0o700)
     (root / "workspaces").mkdir(mode=0o700)
-    return NativeExecutorConfig(enabled=True, root=root, image=IMAGE)
+    return NativeExecutorConfig(enabled=True, root=root, podman_bin=str(tmp_path / "podman"), image=IMAGE)
 
 
 @pytest.mark.parametrize("image", ["node:latest", "node:22", "--privileged", "node@sha256:bad"])
@@ -110,6 +112,16 @@ def test_journal_enforces_single_owner(tmp_path):
     journal.close()
 
 
+def test_failed_journal_open_releases_the_owner_lock(tmp_path):
+    with patch("sqlite3.connect", side_effect=sqlite3.OperationalError("fixture")):
+        with pytest.raises(sqlite3.OperationalError) as failure:
+            JobJournal(tmp_path)
+    # 即使异常回溯仍引用首次构造的对象，下一次启动也应当能立即接管。
+    journal = JobJournal(tmp_path)
+    assert failure.value.args == ("fixture",)
+    journal.close()
+
+
 def test_container_argv_is_fixed_offline_and_only_content_mounted(tmp_path):
     controller = PodmanController(config(tmp_path))
     directory = controller.workspaces / "fixture"
@@ -120,8 +132,9 @@ def test_container_argv_is_fixed_offline_and_only_content_mounted(tmp_path):
     def cli(argv, **kwargs):
         observed.extend(argv)
         return ("b" * 64).encode()
-    with patch.object(controller, "_cli", side_effect=cli):
+    with patch.object(controller, "_cli", side_effect=cli), patch("lingshu_gate.adapters.native_executor.controller._runner_user", return_value="1000:1000"):
         assert controller._create({"name": "gate-job-" + "a" * 32, "digest": "a" * 64}, directory, {}) == "b" * 64
+    assert "--user=1000:1000" in observed
     for required in ["--pull=never", "--network=none", "--cap-drop=ALL", "--read-only", "--read-only-tmpfs=false", "--image-volume=ignore", "--unsetenv-all", "--restart=no", "--health-cmd=none", "--http-proxy=false", "--security-opt=no-new-privileges", "--cgroups=enabled", "--pids-limit=128", "--log-driver=none", "--entrypoint=/usr/bin/python3"]:
         assert required in observed
     assert not any("socket" in argument or "--privileged" in argument or "--network=host" in argument for argument in observed)
@@ -169,9 +182,11 @@ def test_official_archive_pax_metadata_cannot_bypass_expanded_budget(tmp_path):
 @pytest.mark.parametrize("absent", ["cpu", "memory", "pids", "image", "namespaces_distinct", "runner_nondumpable"])
 def test_start_readiness_identifies_actual_missing_controller_image_or_evidence(tmp_path, absent):
     settings = config(tmp_path)
-    # A harmless reviewed executable is used only for its mode check. The
-    # engine calls and kernel/mount prerequisites remain pure fixtures.
-    controller = PodmanController(replace(settings, podman_bin="/usr/bin/true"))
+    # 只检查绝对路径和文件模式。引擎、用户和命名空间证据均来自 Linux 测试夹具。
+    binary = tmp_path / "podman"
+    binary.touch(mode=0o500)
+    binary.chmod(0o500)
+    controller = PodmanController(settings)
     checks = {"network_disconnected", "namespaces_distinct", "root_readonly", "no_new_privileges", "capabilities_dropped", "controller_limits", "runner_nondumpable"} - {absent}
     def cli(argv, **kwargs):
         if argv[0] == "info":
@@ -179,8 +194,24 @@ def test_start_readiness_identifies_actual_missing_controller_image_or_evidence(
         assert argv[:2] == ["image", "inspect"] and kwargs.get("allow_failure")
         return b"" if absent == "image" else json.dumps([{"RepoDigests": [IMAGE]}]).encode()
     report = {"report": {"checks": list(checks), "node_version": "22.13.0"}}
-    with patch("lingshu_gate.adapters.native_executor.controller.os.getuid", return_value=1000), patch("lingshu_gate.adapters.native_executor.controller.secure_directory"), patch.object(controller, "_quota", return_value=True), patch.object(controller, "_cli", side_effect=cli), patch.object(controller, "reconcile"), patch.object(controller, "run", return_value=report), patch.object(controller, "release_output"):
-        controller.start()
+    module = "lingshu_gate.adapters.native_executor.controller"
+    try:
+        with (
+            patch(module + ".sys", platform="linux"),
+            patch(module + ".os", wraps=os) as host,
+            patch(module + ".secure_directory"),
+            patch.object(controller, "_quota", return_value=True),
+            patch.object(controller, "_cli", side_effect=cli),
+            patch.object(controller, "reconcile"),
+            patch.object(controller, "run", return_value=report),
+            patch.object(controller, "release_output"),
+        ):
+            host.getuid = lambda: 1000
+            host.readlink = lambda path: "fixture:" + path
+            host.X_OK = os.X_OK
+            controller.start()
+    finally:
+        binary.chmod(0o700)
     expected = "delegated_cgroup_controller_" + absent + "_required" if absent in {"cpu", "memory", "pids"} else "preloaded_exact_image_digest_required" if absent == "image" else "sandbox_selftest_" + absent + "_required"
     assert expected in controller.readiness()["missing"]
     assert not controller.readiness()["available"]

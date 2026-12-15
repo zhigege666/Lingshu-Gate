@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -85,9 +86,8 @@ def publication_fixture(tmp_path: Path):
     for name in expected_asset_names(VERSION):
         (release_dir / name).write_bytes(name.encode())
     write_checksums(release_dir, sorted(release_dir.iterdir()))
-    (tmp_path / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
     (tmp_path / "packaging").mkdir()
-    (tmp_path / "packaging/release-notes.md").write_text(NOTES)
+    (tmp_path / "packaging/release-notes.md").write_text(NOTES, encoding="utf-8", newline="\n")
     state = {
         "name": f"Lingshu Gate {TAG}", "body": NOTES,
         "tagName": TAG, "isDraft": False, "isImmutable": True, "isPrerelease": False,
@@ -96,7 +96,8 @@ def publication_fixture(tmp_path: Path):
     state_path = tmp_path / "state.json"
     state_path.write_text(json.dumps(state))
     gh = bin_dir / "gh"
-    gh.write_text(f"#!{sys.executable}\n" + '''import json, os, pathlib, shutil, sys
+    gh.write_text('''#!/usr/bin/env python
+import json, os, pathlib, shutil, sys
 args = sys.argv[1:]
 root = pathlib.Path(os.environ["FIXTURE_ROOT"])
 with (root / "gh-calls.jsonl").open("a") as stream:
@@ -119,15 +120,16 @@ elif args[:2] == ["attestation", "verify"]:
     print(json.dumps([{"verificationResult": {"verifiedTimestamps": timestamps}}]))
 else:
     sys.exit("Unexpected GitHub operation in read-only publication fixture")
-''')
+''', encoding="utf-8", newline="\n")
     gh.chmod(0o755)
     # Any Docker invocation in an existing-release publication is a test failure.
     docker = bin_dir / "docker"
-    docker.write_text("#!/bin/sh\nexit 97\n")
+    docker.write_text("#!/bin/sh\nexit 97\n", encoding="utf-8", newline="\n")
     docker.chmod(0o755)
     env = {**os.environ, "PATH": str(bin_dir) + os.pathsep + str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
-           "FIXTURE_ROOT": str(tmp_path), "RUNNER_TEMP": str(tmp_path), "RELEASE_TAG": TAG,
-           "EXPECTED_PRERELEASE": "false", "GITHUB_OUTPUT": str(tmp_path / "output"),
+           "PYTHONPATH": str(ROOT), "PYTHONUTF8": "1",
+           "FIXTURE_ROOT": str(tmp_path), "RUNNER_TEMP": tmp_path.as_posix(), "RELEASE_TAG": TAG,
+           "EXPECTED_PRERELEASE": "false", "GITHUB_OUTPUT": (tmp_path / "output").as_posix(),
            "GITHUB_REPOSITORY": "zhigege666/Lingshu-Gate", "GITHUB_REF": f"refs/tags/{TAG}",
            "GITHUB_SHA": SHA, "GITHUB_WORKFLOW_SHA": SHA, "GH_TOKEN": "synthetic-test-token"}
     return tmp_path, state, env
@@ -135,8 +137,15 @@ else:
 
 def _run(step: dict, root: Path, env: dict) -> subprocess.CompletedProcess:
     script = step["run"].replace("${{ needs.version.outputs.version }}", VERSION).replace("${{ github.ref_name }}", TAG)
-    script = script.replace("/tmp/lingshu-gate-", str(root / "lingshu-gate-"))
-    return subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True, text=True, check=False)
+    script = script.replace("/tmp/lingshu-gate-", "./lingshu-gate-")
+    # 只允许运行夹具里的 gh 和 docker。Windows 明确选择 Git Bash，避免系统的 WSL 启动器。
+    script = '[[ "$(command -v gh)" -ef ./bin/gh && "$(command -v docker)" -ef ./bin/docker ]] || exit 96\n' + script
+    bash = "bash"
+    if os.name == "nt":
+        git = shutil.which("git")
+        assert git, "发布测试需要 Git for Windows"
+        bash = str(Path(git).resolve().parents[1] / "bin" / "bash.exe")
+    return subprocess.run([bash, "-c", script], cwd=root, env=env, capture_output=True, text=True, check=False)
 
 
 def test_prepared_notes_bind_source_text_mirror_and_exact_container_digest(publication_fixture) -> None:

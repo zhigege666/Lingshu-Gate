@@ -28,6 +28,9 @@ from lingshu_gate.application.mcp_configuration import McpConfigurationService
 from lingshu_gate.application.mcp_groups import McpGroupService
 from lingshu_gate.application.mcp_group_catalog import McpGroupCatalogService
 from lingshu_gate.application.mcp_group_routing import McpGroupRoutingService
+from lingshu_gate.application.node_links import NodeLinks
+from lingshu_gate.persistence.node_link_store import NodeLinkStore
+from lingshu_gate.interfaces.control_api.node_link_routes import register_node_link_routes
 from lingshu_gate.mcp_group_mcp import register_mcp_group_tools
 from lingshu_gate.persistence.mcp_groups import McpGroupStore
 from lingshu_gate.interfaces.control_api.mcp_group_routes import register_mcp_group_routes
@@ -149,6 +152,9 @@ def create_app() -> FastAPI:
         access_store, registry, mcp_runtime, mcp_config_store, observability_store)
     access_store.business_credentials = business_credential_service
     mcp_runtime.credential_sensitive_target = business_credential_store.is_managed_server
+    node_links = NodeLinks(NodeLinkStore(database, settings.data_dir), access_store, mcp_runtime,
+                           registry, enabled=auth_store.enabled)
+    access_store.node_links = node_links
 
     tool_classification_service = ToolClassificationMcpService(
         access_store,
@@ -283,6 +289,7 @@ def create_app() -> FastAPI:
                 safe_network_executor.start()  # type: ignore[attr-defined]
             mcp_runtime.load_manifests()
             mcp_runtime.start_auto_servers()
+            node_links.start()
             log_event(
                 logger,
                 logging.INFO,
@@ -341,6 +348,7 @@ def create_app() -> FastAPI:
                     "Memory snapshot before MCP shutdown",
                 )
                 external_mcp_configuration_service.shutdown()
+                node_links.stop()
                 mcp_runtime.shutdown()
                 log_memory_snapshot(
                     logger,
@@ -381,6 +389,7 @@ def create_app() -> FastAPI:
     state.observability_store = observability_store
     state.project_upload_store = project_upload_store
     state.mcp_runtime = mcp_runtime
+    state.node_links = node_links
     state.mcp_config_store = mcp_config_store
     state.mcp_configuration_service = mcp_configuration_service
     state.mcp_group_service = mcp_group_service
@@ -401,6 +410,7 @@ def create_app() -> FastAPI:
     state.startup_state = startup_state
     state.health_service = health_service
     register_network_routes(app, network=network_settings_store, imports=git_import_service, auth=auth_store, access=access_store)
+    register_node_link_routes(app, service=node_links, auth=auth_store, access=access_store)
     register_release_update_routes(app, service=ReleaseUpdateService(database, network_settings_store, settings.version, observability_store), auth=auth_store, access=access_store)
     app.state.retention_store = retention_store
     app.state.retention_worker = retention_worker

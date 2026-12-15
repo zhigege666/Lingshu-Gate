@@ -1,4 +1,8 @@
 import type { McpServer, ToolDefinition } from "@/api/client"
+import { matchesOrigin, originSearch, serviceOrigin, type OriginFilter, type ServiceOrigin } from "@/features/service-origin"
+
+type CatalogService = Pick<McpServer, "id" | "name"> & ServiceOrigin
+type ServiceOption = ServiceOrigin & { value: string; id: string; name: string; count: number }
 import { getToolAccessDisplay, type ToolAccess } from "@/features/tool-access"
 
 export type { ToolAccess } from "@/features/tool-access"
@@ -22,35 +26,42 @@ export function toolAccess(tool: ToolDefinition): ToolAccess {
   return getToolAccessDisplay(tool).access
 }
 
-export function toolServiceOptions(tools: ToolDefinition[], servers: Pick<McpServer, "id" | "name">[]) {
-  const services = new Map<string, { value: string; id: string; name: string; count: number }>()
+export function toolServiceOptions(tools: ToolDefinition[], servers: CatalogService[]) {
+  const services = new Map<string, ServiceOption>()
   for (const server of servers) {
-    services.set(`server:${server.id}`, { value: `server:${server.id}`, id: server.id, name: server.name || server.id, count: 0 })
+    services.set(`server:${server.id}`, { ...serviceOrigin(server), value: `server:${server.id}`, id: server.id, name: server.name || server.id, count: 0 })
   }
   for (const tool of tools) {
     if (tool.source === "builtin") continue
     const value = toolServiceKey(tool)
     const id = toolServerId(tool) || tool.source
-    const option = services.get(value) || { value, id, name: id, count: 0 }
+    const option = services.get(value) || {
+      ...serviceOrigin(tool.metadata), value, id, count: 0,
+      name: typeof tool.metadata.server_name === "string" && tool.metadata.server_name || id,
+    }
     option.count += 1
     services.set(value, option)
   }
   return [...services.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
 }
 
-export function filterTools(tools: ToolDefinition[], servers: Pick<McpServer, "id" | "name">[], filters: {
+export function filterTools(tools: ToolDefinition[], servers: CatalogService[], filters: {
   query: string
+  origin?: OriginFilter
   service: string
   access: "all" | ToolAccess
 }) {
   const needle = filters.query.trim().toLowerCase()
-  const names = new Map(servers.map(server => [server.id, server.name || server.id]))
+  const byServer = new Map(servers.map(server => [server.id, server]))
   return tools.filter(tool => {
     if (filters.service === BUILTIN_TOOL_SERVICE && tool.source !== "builtin") return false
     if (filters.service !== ALL_TOOL_SERVICES && filters.service !== BUILTIN_TOOL_SERVICE && toolServiceKey(tool) !== filters.service) return false
     if (filters.access !== "all" && toolAccess(tool) !== filters.access) return false
     const serverId = toolServerId(tool)
-    return !needle || [tool.id, tool.name, tool.description, tool.permission, tool.source, serverId, serverId && names.get(serverId)]
+    const server = serverId ? byServer.get(serverId) : undefined
+    const origin = serverId ? server || serviceOrigin(tool.metadata) : undefined
+    if (!matchesOrigin(filters.origin || "all", origin, serverId)) return false
+    return !needle || [tool.id, tool.name, tool.description, tool.permission, tool.source, serverId, server?.name, tool.metadata.server_name, originSearch(origin)]
       .filter(Boolean).join(" ").toLowerCase().includes(needle)
   })
 }

@@ -23,7 +23,7 @@ from lingshu_gate.git_source import digest_json
 from lingshu_gate.node_toolchain import node_version_supported, tool_preparation
 from lingshu_gate.offline_build_contract import DependencyNode, verify_dependency_content
 from lingshu_gate.adapters.native_executor.shims import SHIM_REVISION, install_shims
-from lingshu_gate.safe_files import open_regular_file
+from lingshu_gate.safe_files import open_regular_file, remove_frozen_tree, rename_directory
 
 OFFICIAL = "https://registry.npmjs.org/"
 BINARIES = {"npm": "bin/npm-cli.js", "pnpm": "bin/pnpm.cjs", "yarn": "bin/yarn.js"}
@@ -266,12 +266,12 @@ class ToolCache:
                 install_shims(temporary, str(name))
                 metadata["shim_revision"] = SHIM_REVISION
                 fingerprint = self.controller._inventory(temporary)
-                temporary.rename(target)
+                rename_directory(temporary, target)
                 metadata["fingerprint"] = fingerprint
                 self._write_metadata(pointer, metadata)
             finally:
                 if temporary.exists():
-                    shutil.rmtree(temporary)
+                    remove_frozen_tree(temporary)
         if not metadata.get("fingerprint") or self.controller._inventory(target) != metadata["fingerprint"]:
             reject("package_manager_cache_changed", "Verified tool cache changed")
         if metadata.get("shim_revision") != SHIM_REVISION:

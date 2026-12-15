@@ -403,10 +403,11 @@ class ToolRegistry:
             "registered_count": len(replacement),
         }
 
-    def list_definitions(self) -> list[ToolDefinition]:
+    def list_definitions(self, *, include: Callable[[FrozenToolDefinition], bool] | None = None) -> list[ToolDefinition]:
         with self._lock:
             structures = tuple(self._structures.values())
-        return [structure.copy_definition() for structure in structures]
+        # 锁外筛选不可变快照，避免只读某个来源时复制其余服务的完整输入输出结构。
+        return [structure.copy_definition() for structure in structures if include is None or include(structure)]
 
     def mcp_snapshot(self, instance_ids: Iterable[str], *, max_tools: int) -> McpRegistrySnapshot:
         """Read only selected instance buckets; definitions change through publication APIs."""

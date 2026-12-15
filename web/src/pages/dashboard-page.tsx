@@ -1,4 +1,5 @@
 import { trendGeometry, trendPointerIndex } from "@/features/dashboard-trend"
+import { isRemoteService, originLabel, serviceLabel } from "@/features/service-origin"
 import { useRemainingViewport } from "@/components/use-remaining-viewport"
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react"
 import { Activity, AlertTriangle, ArrowUpRight, BarChart3, Info, MousePointerClick, RefreshCw, Server, Wrench } from "lucide-react"
@@ -57,7 +58,7 @@ export function DashboardPage({ health, healthError, servers, tools, principalId
 
       {operationsAllowed && serversLoaded && !serversError && attentionServers.length ? <Card className="dashboard-attention border-warning/40 bg-warning/5">
         <CardContent className="dashboard-attention-content">
-          <div className="flex items-start gap-3"><AlertTriangle className="mt-0.5 size-5 text-warning" /><div><div className="font-medium">{attentionServers.length} {t("warning")}</div><div className="text-sm text-muted-foreground">{attentionServers.slice(0, 5).map((server) => server.name || server.id).join(" · ")}</div></div></div>
+          <div className="flex items-start gap-3"><AlertTriangle className="mt-0.5 size-5 text-warning" /><div><div className="font-medium">{attentionServers.length} {t("warning")}</div><div className="text-sm text-muted-foreground">{attentionServers.slice(0, 5).map(server => isRemoteService(server, server.id) ? `${originLabel(server, server.id, locale === "zh-CN")} · ${server.name || server.id}` : server.name || server.id).join(" · ")}</div></div></div>
           <Button size="sm" variant="outline" asChild><a href="#/servers">{t("detail")}</a></Button>
         </CardContent>
       </Card> : null}
@@ -249,7 +250,7 @@ function TopTools({ statistics, locale, t }: { statistics: InvocationStatistics;
     <CardContent className="dashboard-chart-body">
       {statistics.top_tools.length ? <ol className="dashboard-ranking-list space-y-4 overflow-y-auto overscroll-contain pr-2" tabIndex={0} aria-label={t("dashboardTopTools")}>
         {statistics.top_tools.map((tool) => <li key={`${tool.server_id}:${tool.tool_id}`}>
-          <div className="flex items-start justify-between gap-3 text-sm"><div className="min-w-0"><div className="truncate font-medium" title={tool.tool_id}>{tool.tool_id}</div><div className="truncate text-xs text-muted-foreground" title={tool.server_id}>{tool.server_id}{tool.errors > 0 && ` · ${tool.errors} ${t("error")}`}</div></div><strong className="tabular-nums">{tool.calls.toLocaleString(locale)}</strong></div>
+          <div className="flex items-start justify-between gap-3 text-sm"><div className="min-w-0"><div className="truncate font-medium" title={tool.tool_id}>{tool.tool_id}</div><div className="truncate text-xs text-muted-foreground" title={tool.server_id}>{serviceLabel(tool.server_id, null, undefined, locale === "zh-CN")}{tool.errors > 0 && ` · ${tool.errors} ${t("error")}`}</div></div><strong className="tabular-nums">{tool.calls.toLocaleString(locale)}</strong></div>
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{ width: `${tool.calls / max * 100}%` }} /></div>
         </li>)}
       </ol> : <p className="py-14 text-center text-sm text-muted-foreground">{t("dashboardNoCalls")}</p>}

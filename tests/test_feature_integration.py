@@ -58,7 +58,7 @@ def test_combined_factory_keeps_catalog_groups_oauth_and_delivery_with_native_li
 
 def test_combined_core_factory_keeps_catalog_and_oauth_without_constructing_native(main_module, tmp_path, monkeypatch):
     monkeypatch.setenv("LINGSHU_GATE_RUNTIME_ROLE", "core")
-    monkeypatch.setenv("LINGSHU_GATE_NATIVE_EXECUTOR", json.dumps({"enabled": True, "root": str(tmp_path / "executor"), "image": "registry.example.invalid/executor@sha256:" + "a" * 64}))
+    monkeypatch.setenv("LINGSHU_GATE_NATIVE_EXECUTOR", json.dumps({"enabled": True, "root": str(tmp_path / "executor"), "podman_bin": str(tmp_path / "podman"), "image": "registry.example.invalid/executor@sha256:" + "a" * 64}))
     with patch("lingshu_gate.adapters.native_executor.executor.NativeNetworkExecutor", side_effect=AssertionError("Core cannot construct the engine boundary")):
         app = main_module.create_app()
         try:

@@ -71,10 +71,15 @@ def tool_snapshot(definition: Any, classification: dict[str, Any] | sqlite3.Row)
                                      classification["reviewed_at"]], sort_keys=True).encode()).hexdigest()
 
 
+def config_target_digest(target: dict[str, Any]) -> str:
+    """保存身份与运行时复核使用相同的序列化，包含非 ASCII 字符的端点也必须一致。"""
+    return hashlib.sha256(json.dumps(target, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def record_config_identity(connection: sqlite3.Connection, server_id: str, path: Path,
                            target: dict[str, Any], *, replace: bool = False) -> str:
     """Gate 内普通版本覆盖保留身份，目标替换或显式重建轮换身份。"""
-    digest = hashlib.sha256(json.dumps(target, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    digest = config_target_digest(target)
     marker = _file_marker(path)
     row = connection.execute("SELECT * FROM gate_mcp_authorization_identities WHERE server_id=?", (server_id,)).fetchone()
     changed_target = bool(row and row["target_digest"] and row["target_digest"] != digest)

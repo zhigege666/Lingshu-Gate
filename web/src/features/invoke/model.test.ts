@@ -6,16 +6,22 @@ const tool=(id:string,serverId:string):ToolDefinition=>({id,name:"Search",descri
 const prod=tool("mcp.prod.search","prod"),staging=tool("mcp.staging.search","staging")
 const c=invokeCopy("en-US")
 describe("service-scoped invocation state",()=>{
+  it("同名远程工具展示来源，测试草稿仍按独立服务 ID 隔离", () => {
+    const id = `link-${"e".repeat(32)}`
+    const remote = { ...prod, metadata: { server_id: id, server_name: "Docs", origin_node_id: "118" } }
+    expect(serviceOptions([remote], [], "zh-CN")[0].label).toBe(`远程 · 118 · Docs (${id})`)
+    expect(draftKey(remote)).not.toBe(draftKey(prod))
+  })
   it("separates same-name tools by stable service identity and registered ID",()=>{
     expect(draftKey(prod)).not.toBe(draftKey(staging))
-    const groups=serviceOptions([prod,staging],[],c)
+    const groups=serviceOptions([prod,staging],[],"en-US")
     expect(groups).toHaveLength(2)
     expect(groups.find(item=>item.key===toolServiceKey(prod))?.tools).toEqual([prod])
   })
   it("uses accessible catalog metadata without requiring service-management data",()=>{
-    const groups=serviceOptions([prod],[],c)
+    const groups=serviceOptions([prod],[],"en-US")
     expect(groups[0].label).toBe("prod")
-    const named=serviceOptions([prod],[{id:"prod",name:"Docs"},{id:"empty",name:"Empty"}] as McpServer[],c)
+    const named=serviceOptions([prod],[{id:"prod",name:"Docs"},{id:"empty",name:"Empty"}] as McpServer[],"en-US")
     expect(named[0].label).toBe("Docs · prod")
     expect(named[1].tools).toEqual([])
   })

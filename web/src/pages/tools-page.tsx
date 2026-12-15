@@ -15,6 +15,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { DEFAULT_TOOL_PAGE_SIZE, ALL_TOOL_SERVICES, BUILTIN_TOOL_SERVICE, filterTools, paginateTools, toolAccess, toolServerId, toolServiceOptions, type ToolAccess } from "@/features/tool-catalog"
 import { builtinOriginBadge, toolOriginName } from "@/features/tool-origin"
+import { ServiceOriginFilter } from "@/components/service-origin-filter"
+import { isRemoteService, matchesOrigin, originLabel, type OriginFilter } from "@/features/service-origin"
 import { ArgumentPolicyDialog } from "@/features/argument-policy/policy-dialog"
 import type { Locale, TFunction } from "@/i18n"
 import "./tools-page.css"
@@ -30,7 +32,7 @@ function readInitialDisplayMode(): ToolCatalogDisplayMode {
   }
 }
 
-export type ToolCatalogViewState = { query: string; service: string; access: "all" | ToolAccess; page: number; pageSize: number; scrollTop: number; selectedId?: string | null; displayMode?: ToolCatalogDisplayMode }
+export type ToolCatalogViewState = { origin?: OriginFilter; query: string; service: string; access: "all" | ToolAccess; page: number; pageSize: number; scrollTop: number; selectedId?: string | null; displayMode?: ToolCatalogDisplayMode }
 export const initialToolCatalogView: ToolCatalogViewState = { query: "", service: ALL_TOOL_SERVICES, access: "all", page: 1, pageSize: DEFAULT_TOOL_PAGE_SIZE, scrollTop: 0 }
 
 type Props = {
@@ -51,6 +53,7 @@ export function ToolsPage({ tools, servers, loading, error, t, onInvoke, onRefre
   const [selectedId, setSelectedId] = useState<string | null>(viewState.selectedId ?? null)
   const [policyTool, setPolicyTool] = useState<ToolDefinition | null>(null)
   const [query, setQuery] = useState(viewState.query)
+  const [origin, setOrigin] = useState<OriginFilter>(viewState.origin || "all")
   const [service, setService] = useState(viewState.service)
   const [access, setAccess] = useState<"all" | ToolAccess>(viewState.access)
   const [page, setPage] = useState(viewState.page)
@@ -59,7 +62,7 @@ export function ToolsPage({ tools, servers, loading, error, t, onInvoke, onRefre
   const container = useRemainingViewport()
   const listViewport = useRef<HTMLDivElement>(null)
   const latestView = useRef(viewState)
-  latestView.current = { query, service, access, page, pageSize, scrollTop: viewState.scrollTop, selectedId, displayMode }
+  latestView.current = { query, origin, service, access, page, pageSize, scrollTop: viewState.scrollTop, selectedId, displayMode }
   const notifyView = useRef(onViewStateChange)
   notifyView.current = onViewStateChange
   useEffect(() => {
@@ -74,22 +77,29 @@ export function ToolsPage({ tools, servers, loading, error, t, onInvoke, onRefre
     if (firstView.current) { firstView.current = false; return }
     if (listViewport.current) listViewport.current.scrollTop = 0
     notifyView.current?.({ ...latestView.current, scrollTop: 0 })
-  }, [query, service, access, page, pageSize])
+  }, [query, origin, service, access, page, pageSize])
   useEffect(() => { notifyView.current?.(latestView.current) }, [selectedId])
   const services = useMemo(() => toolServiceOptions(tools, servers), [tools, servers])
-  const filteredTools = useMemo(() => filterTools(tools, servers, { query, service, access }), [tools, servers, query, service, access])
+  const byServer = useMemo(() => new Map(services.map(item => [item.id, item])), [services])
+  const showOrigin = origin !== "all" || services.some(item => isRemoteService(item, item.id))
+  const filteredTools = useMemo(() => filterTools(tools, servers, { query, origin, service, access }), [tools, servers, query, origin, service, access])
   const paged = paginateTools(filteredTools, page, pageSize)
   const selected = tools.find(tool => tool.id === selectedId) || null
-  const filtered = Boolean(query || service !== ALL_TOOL_SERVICES || access !== "all")
+  const filtered = Boolean(query || origin !== "all" || service !== ALL_TOOL_SERVICES || access !== "all")
   const accessLabel = (value: ToolAccess) => t(value === "read" ? "toolReadOnly" : value === "write" ? "toolWrite" : "toolAccessUnknown")
+  function catalogServiceLabel(id: string) {
+    const entry = byServer.get(id)
+    const name = entry?.name
+    const label = name && name !== id ? `${name} · ${id}` : id
+    return showOrigin ? `${originLabel(entry, id, locale === "zh-CN")} · ${label}` : label
+  }
   const serviceLabel = (tool: ToolDefinition) => {
     if (tool.source === "builtin") return toolOriginName(tool, locale) || t("builtinTools")
     const id = toolServerId(tool)
-    const name = servers.find(server => server.id === id)?.name
-    return id && name && name !== id ? `${name} · ${id}` : id || tool.source
+    return id ? catalogServiceLabel(id) : tool.source
   }
   function resetFilters() {
-    setQuery(""); setService(ALL_TOOL_SERVICES); setAccess("all"); setPage(1)
+    setQuery(""); setOrigin("all"); setService(ALL_TOOL_SERVICES); setAccess("all"); setPage(1)
   }
 
   function changeDisplayMode(next: ToolCatalogDisplayMode) {
@@ -108,6 +118,12 @@ export function ToolsPage({ tools, servers, loading, error, t, onInvoke, onRefre
         query={query} onQueryChange={value => { setQuery(value); setPage(1) }}
         placeholder={t("searchTools")} clearLabel={t("clearSearch")} resetFilters={{ label: t("resetFilters"), disabled: !filtered, onReset: resetFilters }}
       >
+        {showOrigin && <ServiceOriginFilter value={origin} zh={locale === "zh-CN"} onChange={value => {
+          setOrigin(value)
+          const current = services.find(item => item.value === service)
+          if (!matchesOrigin(value, current, current?.id)) setService(ALL_TOOL_SERVICES)
+          setPage(1)
+        }} />}
         <Select
           className="tool-service-filter" aria-label={t("mcpServers")}
           value={service} onChange={value => { setService(value); setPage(1) }}
@@ -115,8 +131,8 @@ export function ToolsPage({ tools, servers, loading, error, t, onInvoke, onRefre
           popupMatchSelectWidth={false}
           options={[
             { value: ALL_TOOL_SERVICES, label: t("allToolServices") },
-            { value: BUILTIN_TOOL_SERVICE, label: t("builtinTools") },
-            ...services.map(item => ({ value: item.value, label: `${item.name}${item.name !== item.id ? ` · ${item.id}` : ""} (${item.count})` })),
+            ...(origin === "remote" ? [] : [{ value: BUILTIN_TOOL_SERVICE, label: t("builtinTools") }]),
+            ...services.filter(item => matchesOrigin(origin, item, item.id)).map(item => ({ value: item.value, label: `${catalogServiceLabel(item.id)} (${item.count})` })),
           ]}
           notFoundContent={t("noData")}
         />

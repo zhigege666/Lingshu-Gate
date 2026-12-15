@@ -19,6 +19,8 @@ from lingshu_gate.adapters.native_executor.pending import PendingDNS
 from lingshu_gate.native_executor_config import NativeExecutorConfig
 from lingshu_gate.ports.safe_network_executor import ExecutorReadiness, PHASE_CHECKS, ROOTLESS_CHECKS, SafeExecutionCancelled
 from lingshu_gate.registry import ToolExecutionError
+from lingshu_gate import safe_files
+from filesystem_fixtures import make_fifo, make_link
 
 
 @pytest.fixture
@@ -26,7 +28,7 @@ def engine(tmp_path):
     root = tmp_path / "executor"
     root.mkdir(mode=0o700)
     (root / "workspaces").mkdir(mode=0o700)
-    controller = PodmanController(NativeExecutorConfig(enabled=True, root=root, image="registry.example.invalid/executor@sha256:" + "a" * 64))
+    controller = PodmanController(NativeExecutorConfig(enabled=True, root=root, podman_bin=str(tmp_path / "podman"), image="registry.example.invalid/executor@sha256:" + "a" * 64))
     controller.journal = JobJournal(root)
     controller.missing = []
     controller.evidence = ExecutorReadiness("linux_rootless_oci", "linux", ROOTLESS_CHECKS | PHASE_CHECKS["git_acquisition"] | PHASE_CHECKS["offline_build"])
@@ -64,7 +66,12 @@ def engine(tmp_path):
         if argv[0] == "ps":
             return b"[]"
         return b"{}"
-    with patch.object(controller, "_cli", side_effect=cli), patch.object(controller, "_cgroup", return_value="/fixture/sandbox"), patch.object(controller, "_empty", side_effect=lambda path: state["empty"]):
+    with (
+        patch("lingshu_gate.adapters.native_executor.controller._runner_user", return_value="1000:1000"),
+        patch.object(controller, "_cli", side_effect=cli),
+        patch.object(controller, "_cgroup", return_value="/fixture/sandbox"),
+        patch.object(controller, "_empty", side_effect=lambda path: state["empty"]),
+    ):
         yield controller, calls, state
     controller.journal.close()
 
@@ -302,18 +309,20 @@ def test_shared_result_cannot_forge_phase_success_before_observed_exit(engine, e
 
 
 @pytest.mark.parametrize("kind", ["fifo", "directory", "symlink", "oversized"])
-def test_invalid_result_is_terminal_and_releases_admission_for_next_job(engine, kind):
+def test_invalid_result_is_terminal_and_releases_admission_for_next_job(engine, kind, monkeypatch):
     controller, calls, state = engine
     freeze = controller._freeze
     def malformed(root):
         path = root / "result.json"
         path.unlink()
         if kind == "fifo":
-            os.mkfifo(path)
+            make_fifo(path, monkeypatch)
         elif kind == "directory":
             path.mkdir()
         elif kind == "symlink":
-            path.symlink_to("/dev/null")
+            outside = controller.root / "outside.json"
+            outside.write_text('{"returncode":0}')
+            make_link(path, outside)
         else:
             path.write_bytes(b" " * 8193)
         freeze(root)
@@ -325,6 +334,29 @@ def test_invalid_result_is_terminal_and_releases_admission_for_next_job(engine, 
     result = controller.run("fixture:next-result", {"kind": "tool_probe"}, timeout=10, cancelled=lambda: False)
     assert result["returncode"] == 0
     controller.release_output(result)
+
+
+def test_frozen_tree_cleanup_does_not_change_external_link_targets(tmp_path):
+    outside = tmp_path / "external"
+    outside.mkdir()
+    marker = outside / "marker"
+    marker.write_text("untouched")
+    marker.chmod(0o400)
+    try:
+        before = marker.stat().st_mode
+        root = tmp_path / "workspace"
+        root.mkdir()
+        linked = root / "external"
+        make_link(linked, outside, directory=True)
+        with pytest.raises(NotADirectoryError):
+            safe_files.remove_frozen_tree(linked)
+        (root / "output").write_text("fixture")
+        PodmanController._freeze(root)
+        safe_files.remove_frozen_tree(root)
+        assert not root.exists()
+        assert marker.read_text() == "untouched" and marker.stat().st_mode == before
+    finally:
+        marker.chmod(0o600)
 
 
 def test_result_device_type_is_checked_on_open_descriptor(tmp_path):
@@ -342,21 +374,26 @@ def test_result_symlink_swap_after_open_is_rejected_without_reading_target(tmp_p
     result, outside = tmp_path / "result.json", tmp_path / "outside.json"
     result.write_text('{"returncode":0}')
     outside.write_text('{"private":"fixture-secret"}')
-    open_file = os.open
-    def swapped(path, flags):
-        descriptor = open_file(path, flags)
-        result.unlink()
-        result.symlink_to(outside)
+    open_file = safe_files._open_descriptor
+    def swapped(path):
+        descriptor = open_file(path)
+        result.rename(tmp_path / "original.json")
+        make_link(result, outside)
         return descriptor
-    with patch("lingshu_gate.adapters.native_executor.controller.os.open", side_effect=swapped), pytest.raises(ToolExecutionError) as rejected:
+    with patch.object(safe_files, "_open_descriptor", side_effect=swapped), pytest.raises(ToolExecutionError) as rejected:
         read_regular_result(result)
     assert rejected.value.code == "executor_result_rejected"
     assert outside.read_text() == '{"private":"fixture-secret"}'
 
 
-def test_inventory_regular_file_swapped_for_fifo_before_open_never_blocks(tmp_path):
+def test_inventory_regular_file_swapped_for_fifo_before_open_never_blocks(tmp_path, monkeypatch):
     result = tmp_path / "file"
     result.write_text("fixture")
+    if os.name == "nt":
+        make_fifo(result, monkeypatch)
+        with pytest.raises(ValueError, match="safe_regular_file_rejected"):
+            PodmanController._inventory(tmp_path)
+        return
     open_file = os.open
     def swapped(path, flags):
         result.unlink()

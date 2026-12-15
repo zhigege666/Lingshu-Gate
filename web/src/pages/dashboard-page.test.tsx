@@ -245,6 +245,10 @@ describe("dashboard navigation and audit controls", () => {
 })
 
 describe("dashboard bounded service summary", () => {
+  it("远程服务告警沿用已读取的节点名称", () => {
+    const html = page({ servers: [server(`link-${"a".repeat(32)}`, { name: "Files", status: "failed", origin_node_id: "118", origin_node_name: "Office" })] })
+    expect(html).toContain("Remote · Office · Files")
+  })
   it("shows the resource count and link without duplicating service cards", () => {
     const html = page({ servers: Array.from({ length: 100 }, (_, index) => server(`summary-${index}`)) })
     expect(html).toContain("100")

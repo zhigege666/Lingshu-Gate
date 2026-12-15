@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import importlib.util
 import hashlib
+import os
 import subprocess
 import sys
 import tarfile
@@ -76,6 +77,7 @@ def _git(root: Path, *arguments: str) -> str:
     result = subprocess.run(
         ["git", *arguments],
         cwd=root,
+        env=os.environ.copy(),
         check=False,
         capture_output=True,
         text=True,

@@ -8,6 +8,14 @@ const tool: ToolDefinition = { id: "mcp.docs-test.read_document", name: "Read do
 const props = { tools: [tool], servers: [], loading: false, error: null, t: (key: Parameters<typeof translate>[1]) => translate("en-US", key), onInvoke: () => {}, onRefresh: () => {} }
 
 describe("tools page states", () => {
+  it("以工具目录自带的来源区分同名远程服务，无需运维权限", () => {
+    const remote = { ...tool, id: "remote.read", metadata: { ...tool.metadata, server_id: `link-${"c".repeat(32)}`, origin_node_id: "118", origin_node_name: "Office", server_name: "Docs" } }
+    const html = renderToStaticMarkup(<ToolsPage {...props} tools={[tool, remote]} viewState={{ ...initialToolCatalogView, origin: "remote" }} />)
+    expect(html).toContain("Remote · Office · Docs")
+    expect(html).toContain(remote.metadata.server_id)
+    expect(html).toContain('aria-label="Service origin"')
+    expect(html).not.toContain(tool.id)
+  })
   it("renders a card with explicit actions and the exact service identity", () => {
     const html = renderToStaticMarkup(<ToolsPage {...props} />)
     expect(html).toContain('<article')

@@ -153,6 +153,10 @@ class McpServerStatusResponse(BaseModel):
     effective_should_run: bool = False
     restore_blocked_reason: str | None = None
     allowed_actions: list[str] = Field(default_factory=list)
+    origin_node_id: str | None = None
+    origin_node_name: str | None = None
+    origin_server_id: str | None = None
+    max_access: str | None = None
 
 
 class McpServerListResponse(BaseModel):

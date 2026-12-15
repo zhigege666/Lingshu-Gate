@@ -1,14 +1,16 @@
+import { originSearch, type ServiceOrigin } from "@/features/service-origin"
+
 export type McpServerPolicy = { server_id: string; server_binding?: string; mode: "continuous"; access: "read" | "write" }
-export type OAuthTool = { id: string; name: string; server_id: string; server_name?: string | null; access: "read" | "write"; snapshot: string; currently_authorized?: boolean }
+export type OAuthTool = ServiceOrigin & { id: string; name: string; server_id: string; server_name?: string | null; access: "read" | "write"; snapshot: string; currently_authorized?: boolean }
 export type OAuthClient = { id: string; name: string; redirect_uris: string[]; scopes: string[]; resources?: string[]; enabled: boolean; revision: number; created_at: number }
 export type OAuthConfig = { enabled: boolean; issuer: string; resource: string; revision: number; metadata_url: string; authorization_endpoint: string; token_endpoint: string; jwks_uri: string; signing_keys: { kid: string; active: boolean; retire_at: number | null }[] }
 export type OAuthGrant = { server_policies?: McpServerPolicy[]; id: string; client_id: string; client_name: string; resource: string; resource_kind?: "business" | "management"; management_targets?: Record<string, string[]>; target_revision?: number; scopes: string[]; tools: OAuthTool[]; state: string; created_at?: number; expires_at: number; rate_per_minute: number; concurrency: number; revision: number; scope_currently_authorized: boolean; effective_tool_count: number; scope_catalog_mode?: "paged" | "legacy" }
-export type ScopeSnapshot = Pick<OAuthTool, "id" | "server_id" | "access" | "snapshot"> & Partial<Pick<OAuthTool, "name" | "server_name">>
-export type OAuthScopeUnavailableServer = { server_id: string; server_name: string | null; reasons: { code: "classification_not_published" | "classification_unavailable" | "grant_scope_ceiling" | "client_scope_ceiling"; count: number }[] }
+export type ScopeSnapshot = ServiceOrigin & Pick<OAuthTool, "id" | "server_id" | "access" | "snapshot"> & Partial<Pick<OAuthTool, "name" | "server_name">>
+export type OAuthScopeUnavailableServer = ServiceOrigin & { server_id: string; server_name: string | null; reasons: { code: "classification_not_published" | "classification_unavailable" | "grant_scope_ceiling" | "client_scope_ceiling"; count: number }[] }
 export type OAuthScopeOptions = { server_policies?: McpServerPolicy[]; servers?: OAuthScopeGroup[]; csrf: string; expires_at: number; grant_revision: number; scopes: string[]; effective_scopes: string[]; family_scope_limits: { scopes: string[]; count: number }[]; tools: OAuthTool[]; unavailable_servers?: OAuthScopeUnavailableServer[]; can_review_classifications?: boolean }
 export type OAuthDifferenceSummary = { added: number; removed: number; added_write: number; removed_write: number; write: number }
 export type OAuthScopeCounts = { tools: number; read: number; write: number; mcps: number }
-export type OAuthScopeGroup = { server_binding?: string | null; server_id: string; server_name: string | null; tool_count: number; read_count: number; write_count: number }
+export type OAuthScopeGroup = ServiceOrigin & { server_binding?: string | null; server_id: string; server_name: string | null; tool_count: number; read_count: number; write_count: number }
 export type OAuthScopeCatalog = Omit<OAuthScopeOptions, "tools"> & { complete: false; view: "tools" | "groups" | "unavailable"; catalog_revision: string; items: (OAuthTool | OAuthScopeGroup | OAuthScopeUnavailableServer)[]; next_cursor: string | null; matching_counts: OAuthScopeCounts; catalog_counts: OAuthScopeCounts; unavailable_counts: OAuthScopeCounts; selection_limits: { tools: number; mcps: number } }
 export type OAuthScopeSelection = { catalog_revision: string; tool_ids: string[]; available_ids: string[]; unavailable_ids: string[]; tools: OAuthTool[]; selected_counts: OAuthScopeCounts; group_selected_counts: { server_id: string; selected_count: number }[]; difference_summary: OAuthDifferenceSummary }
 export type OAuthScopePreview = { server_policies?: McpServerPolicy[]; previous_server_policies?: McpServerPolicy[]; confirmation: string; confirmation_expires_at: number; expires_at: number; tool_ids: string[]; added: string[]; removed: string[]; previous_tools: ScopeSnapshot[]; tools: OAuthTool[]; rate_per_minute: number; concurrency: number; difference_summary?: OAuthDifferenceSummary }
@@ -40,6 +42,8 @@ const errors: Record<string, [string, string]> = {
   authorization_scope_limit: ["授权范围超出当前支持上限，草稿已保留；请选择较少的 MCP 或工具。", "The authorization exceeds current limits. Your draft is retained; choose fewer MCPs or tools."],
   authorization_confirmation_changed: ["授权或目录已改变，或确认已过期。请刷新可授权范围后重新确认；草稿已保留。", "Authorization or catalog changed, or confirmation expired. Refresh available scope and confirm again; your draft is retained."],
   token_authorization_unavailable: ["此令牌已撤销或过期。请关闭后刷新授权列表。", "This token is revoked or expired. Close and refresh the authorization list."],
+  server_scope_exceeds_node_share: ["来源节点仅共享只读权限，请改为只读后重试。", "The originating node shares read access only. Choose read-only access and retry."],
+  authorization_catalog_changed: ["可授权目录已改变，请刷新范围并核对草稿。", "The available catalog changed. Refresh the scope and review your draft."],
   server_scope_unavailable: ["MCP 服务身份或权限已改变。请刷新后重新选择此 MCP；草稿已保留。", "The MCP identity or permissions changed. Refresh and select this MCP again; your draft is retained."],
   invalid_token_scope: ["功能权限已不可授予，请刷新并核对范围。", "A functional permission is no longer grantable. Refresh and review the scope."],
   invalid_tool_selection: ["工具选择无效，请刷新并核对范围。", "Tool selection is invalid. Refresh and review the scope."],
@@ -104,5 +108,5 @@ export function oauthError(error: unknown, zh: boolean): string {
 }
 export function toolFilter(tools: OAuthTool[], query: string, server: string, access: string) {
   const q = query.trim().toLocaleLowerCase()
-  return tools.filter(tool => (!server || tool.server_id === server) && (!access || tool.access === access) && `${tool.name} ${tool.id} ${tool.server_name || ""} ${tool.server_id}`.toLocaleLowerCase().includes(q))
+  return tools.filter(tool => (!server || tool.server_id === server) && (!access || tool.access === access) && `${tool.name} ${tool.id} ${tool.server_name || ""} ${tool.server_id} ${originSearch(tool)}`.toLocaleLowerCase().includes(q))
 }

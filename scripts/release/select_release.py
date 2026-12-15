@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -14,8 +15,9 @@ REVISION_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 
 def _git(repository: Path, *arguments: str) -> str:
+    # Windows 进程环境可能丢失空值，显式传递完整的 Git 配置键值对。
     result = subprocess.run(
-        ["git", *arguments], cwd=repository, capture_output=True, text=True, encoding="utf-8", check=False
+        ["git", *arguments], cwd=repository, env=os.environ.copy(), capture_output=True, text=True, encoding="utf-8", check=False
     )
     if result.returncode != 0:
         raise RuntimeError("Cannot verify release history; fetch the complete push baseline")

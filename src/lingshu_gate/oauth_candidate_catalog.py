@@ -8,16 +8,19 @@ from typing import Any
 
 from lingshu_gate.access_control import AccessControlStore
 from lingshu_gate.auth import AuthPrincipal, hash_secret
+from lingshu_gate.domain.node_origin import origin_fields
 from lingshu_gate.oauth_server import MAX_TOOLS, OAuthError
 from lingshu_gate.ports.oauth_candidate_catalog import SharedCatalogIndex
 
 JOIN = "FROM gate_tool_catalog c LEFT JOIN mcp_tool_classifications p ON p.server_id=c.instance_id AND p.tool_id=c.tool_ref"
-FIELDS = "c.tool_ref,c.instance_id,c.name,p.effective_access,p.fingerprint,p.reviewed_at"
+FIELDS = "c.tool_ref,c.instance_id,c.name,c.policy_json,p.effective_access,p.fingerprint,p.reviewed_at"
 
 
 def summary(row: sqlite3.Row) -> dict[str, Any]:
     access = row["effective_access"]
-    return {"id": row["tool_ref"], "server_id": row["instance_id"], "server_name": None,
+    policy = json.loads(row["policy_json"])
+    return {"id": row["tool_ref"], "server_id": row["instance_id"], "server_name": policy.get("server_name"),
+            **origin_fields(policy),
             "name": row["name"], "access": access,
             "snapshot": hash_secret(json.dumps([row["fingerprint"], access, row["reviewed_at"]], sort_keys=True))}
 
@@ -104,12 +107,15 @@ class OAuthCandidateCatalog:
         if view == "groups":
             # A filter finds groups, but group counts and selection cover their
             # whole eligible membership, including tools outside the filter.
-            query_sql = "SELECT c.instance_id AS server_id,NULL AS server_name,COUNT(*) AS tool_count,"
+            query_sql = "SELECT c.instance_id AS server_id,MIN(c.policy_json) AS policy_json,COUNT(*) AS tool_count,"
             query_sql += "SUM(p.effective_access='read') AS read_count,SUM(p.effective_access='write') AS write_count " + JOIN
             query_sql += " WHERE " + " AND ".join(base) + " AND c.instance_id>? AND c.instance_id IN (SELECT c.instance_id "
             query_sql += JOIN + " WHERE " + " AND ".join(clauses) + ") GROUP BY c.instance_id ORDER BY c.instance_id LIMIT ?"
             rows = connection.execute(query_sql, [*base_params, after, *params, limit + 1]).fetchall()
             items = [dict(row) for row in rows]
+            for item in items:
+                policy = json.loads(item.pop("policy_json"))
+                item.update(server_name=policy.get("server_name"), **origin_fields(policy))
             key = "server_id"
         else:
             rows = connection.execute("SELECT " + FIELDS + " " + JOIN + " WHERE " + " AND ".join(clauses) +

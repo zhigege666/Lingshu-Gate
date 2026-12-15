@@ -24,6 +24,8 @@ import { Textarea } from "@/components/ui/textarea"
 import { Toaster, type ToastState } from "@/components/ui/toast"
 import type { Locale, TFunction } from "@/i18n"
 import { TableEmptyRow } from "@/pages/page-utils"
+import { ServiceOriginFilter } from "@/components/service-origin-filter"
+import { isRemoteService, matchesOrigin, originSearch, serviceLabel, type OriginFilter } from "@/features/service-origin"
 import { builtinOriginBadge, classificationOriginName, classificationServerOriginName, classificationServerRegistrySource } from "@/features/tool-origin"
 
 const copy = {
@@ -88,6 +90,8 @@ const copy = {
     sourceRule: "内部规则",
     sourceAnnotation: "MCP 标注",
     sourceManual: "人工判断",
+    sourceNode: "来源节点已审核",
+    sourceManaged: "来源节点维护",
     noRiskFlag: "无",
     step1: "MCP 元数据",
     step2: "规则预判",
@@ -155,6 +159,8 @@ const copy = {
     sourceRule: "Local rule",
     sourceAnnotation: "MCP annotation",
     sourceManual: "Human decision",
+    sourceNode: "Reviewed on source node",
+    sourceManaged: "Managed on source node",
     noRiskFlag: "None",
     step1: "MCP metadata",
     step2: "Rule suggestion",
@@ -166,12 +172,18 @@ const copy = {
 const CONFIRM_BATCH_SIZE = 500
 type ClassificationViewStatus = "__all" | "needs_confirmation" | "confirmed_pending" | "stale" | "published"
 
+// 互联服务只展示来源节点发布的审核结论。逐行选择、跨页全选和批处理共用这一限制。
+export function canReviewClassification(item: ToolClassification) {
+  return !isRemoteService(item, item.server_id)
+}
+
 export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFunction }) {
   const workspace = useRemainingViewport()
   const c = copy[locale]
   const [items, setItems] = useState<ToolClassification[]>([])
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [serverFilter, setServerFilter] = useState("__all")
+  const [origin, setOrigin] = useState<OriginFilter>("all")
   const [statusFilter, setStatusFilter] = useState<ClassificationViewStatus>("__all")
   const [query, setQuery] = useState("")
   const [editing, setEditing] = useState<ToolClassification | null>(null)
@@ -201,19 +213,24 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
     onClose: () => { setEditing(null); setFormError(null) },
   })
 
-  const servers = useMemo(() => [...new Set(items.map((item) => item.server_id))].sort(), [items])
+  const showOrigin = origin !== "all" || items.some(item => !canReviewClassification(item))
+  const scopedItems = useMemo(() => items.filter(item => matchesOrigin(origin, item, item.server_id)), [items, origin])
+  const serverOrigins = useMemo(() => new Map(scopedItems.map(item => [item.server_id, item])), [scopedItems])
+  const servers = useMemo(() => [...serverOrigins.keys()].sort(), [serverOrigins])
+  const readOnlyView = origin === "remote" || isRemoteService(serverOrigins.get(serverFilter), serverFilter)
+    || (scopedItems.length > 0 && !scopedItems.some(canReviewClassification))
   const visibleItems = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    return items.filter((item) => {
+    return scopedItems.filter((item) => {
       if (serverFilter !== "__all" && item.server_id !== serverFilter) return false
       if (statusFilter !== "__all" && classificationViewStatus(item) !== statusFilter) return false
-      return !needle || `${sourceDisplayName(item, locale)} ${item.server_id} ${item.tool_id} ${item.tool_name}`.toLowerCase().includes(needle)
+      return !needle || `${sourceDisplayName(item, locale)} ${item.server_id} ${item.tool_id} ${item.tool_name} ${originSearch(item)}`.toLowerCase().includes(needle)
     }).sort((a, b) => classificationOrder(a) - classificationOrder(b) || a.server_id.localeCompare(b.server_id) || a.tool_id.localeCompare(b.tool_id))
-  }, [items, query, serverFilter, statusFilter, locale])
-  const paging = useListPage(visibleItems, JSON.stringify([query, serverFilter, statusFilter]))
+  }, [scopedItems, query, serverFilter, statusFilter, locale])
+  const paging = useListPage(visibleItems, JSON.stringify([query, origin, serverFilter, statusFilter]))
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
   const selectedItems = useMemo(
-    () => items.filter((item) => selectedIdSet.has(item.id)),
+    () => items.filter((item) => canReviewClassification(item) && selectedIdSet.has(item.id)),
     [items, selectedIdSet],
   )
   const publishableSelectedItems = useMemo(
@@ -236,7 +253,7 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
     [selectedItems],
   )
   const publishedSelectedCount = selectedItems.filter((item) => item.status === "published").length
-  const selectableVisibleItems = paging.items
+  const selectableVisibleItems = paging.items.filter(canReviewClassification)
   const selectedVisibleCount = selectableVisibleItems.filter((item) => selectedIdSet.has(item.id)).length
   const allVisibleSelected = selectableVisibleItems.length > 0 && selectedVisibleCount === selectableVisibleItems.length
   const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected
@@ -250,7 +267,7 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
     try {
       const classificationResult = await api.toolClassifications()
       setItems(classificationResult.classifications)
-      setSelectedIds((current) => current.filter((id) => classificationResult.classifications.some((item) => item.id === id)))
+      setSelectedIds((current) => current.filter((id) => classificationResult.classifications.some((item) => item.id === id && canReviewClassification(item))))
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -259,6 +276,7 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
   }
 
   async function analyze() {
+    if (readOnlyView || busy) return
     setBusy(true)
     setError(null)
     try {
@@ -275,7 +293,7 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
   }
 
   function openReview(item: ToolClassification, trigger: HTMLButtonElement) {
-    if (busy) return
+    if (busy || !canReviewClassification(item)) return
     reviewTrigger.current = trigger
     const nextAccess = item.effective_access !== "unknown" ? item.effective_access : item.suggested_access
     setEditing(item)
@@ -429,7 +447,7 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
         setItems(classificationResult.classifications)
         setSelectedIds((current) => current.filter((id) => (
           !confirmedIds.has(id)
-          && classificationResult.classifications.some((item) => item.id === id)
+          && classificationResult.classifications.some((item) => item.id === id && canReviewClassification(item))
         )))
         refreshed = true
       } catch {
@@ -500,6 +518,7 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
   }
 
   function toggleSelected(item: ToolClassification, checked: boolean) {
+    if (!canReviewClassification(item)) return
     setSelectedIds((current) => checked ? [...new Set([...current, item.id])] : current.filter((id) => id !== item.id))
   }
 
@@ -517,15 +536,15 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
     : `${selectedItems.length} selected${hiddenSelectedCount > 0 ? `, including ${hiddenSelectedCount} outside this page (selection is retained across pages)` : ""}`
   const scopedStatusCounts = useMemo(() => {
     const counts = { needs_confirmation: 0, confirmed_pending: 0, stale: 0, published: 0 }
-    for (const item of items) {
+    for (const item of scopedItems) {
       if (serverFilter !== "__all" && item.server_id !== serverFilter) continue
       counts[classificationViewStatus(item)] += 1
     }
     return counts
-  }, [items, serverFilter])
+  }, [scopedItems, serverFilter])
   const visibleConfirmableIds = useMemo(
     () => visibleItems
-      .filter((item) => item.status !== "published" && (item.effective_access !== "unknown" || item.suggested_access !== "unknown"))
+      .filter((item) => canReviewClassification(item) && item.status !== "published" && (item.effective_access !== "unknown" || item.suggested_access !== "unknown"))
       .map((item) => item.id),
     [visibleItems],
   )
@@ -539,16 +558,21 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
           <p>{c.selectionReady}</p>
           <p className="text-muted-foreground">{c.selectHint}</p>
         </>}
-        toolbar={<PageToolbar query={query} onQueryChange={setQuery} placeholder={c.search} resultCount={visibleItems.length} resultLabel={c.tool} clearLabel={t("clearSearch")} resetFilters={{ label: t("resetFilters"), disabled: !query && serverFilter === "__all" && statusFilter === "__all", onReset: () => { setQuery(""); setServerFilter("__all"); setStatusFilter("__all") } }}>
+        toolbar={<PageToolbar query={query} onQueryChange={setQuery} placeholder={c.search} resultCount={visibleItems.length} resultLabel={c.tool} clearLabel={t("clearSearch")} resetFilters={{ label: t("resetFilters"), disabled: !query && origin === "all" && serverFilter === "__all" && statusFilter === "__all", onReset: () => { setQuery(""); setOrigin("all"); setServerFilter("__all"); setStatusFilter("__all") } }}>
+            {showOrigin && <ServiceOriginFilter zh={locale === "zh-CN"} value={origin} onChange={value => {
+              setOrigin(value)
+              if (!matchesOrigin(value, serverOrigins.get(serverFilter), serverFilter)) setServerFilter("__all")
+            }} />}
             <Select value={serverFilter} onValueChange={setServerFilter}><SelectTrigger aria-label={c.filterSource} className="tool-review-source-filter"><SelectValue /></SelectTrigger><SelectContent className="tool-review-source-options"><SelectItem value="__all">{c.allServers}</SelectItem>{servers.map((server) => {
               const name = classificationServerOriginName(items, server, locale)
-              const label = name ? `${name} (${server})` : server
+              const source = serverOrigins.get(server)
+              const label = serviceLabel(server, name || source?.origin_server_id, source, locale === "zh-CN")
               return <SelectItem key={server} value={server} textValue={label}><span className="tool-review-source-label"><span className="tool-review-source-name" title={label}>{label}</span><SourceBadge registrySource={classificationServerRegistrySource(items, server)} locale={locale} labels={c} /></span></SelectItem>
             })}</SelectContent></Select>
             <FilterRadio label={t("status")} value={statusFilter} onChange={value => setStatusFilter(value as ClassificationViewStatus)} options={[{value:"__all",label:t("all")},{value:"needs_confirmation",label:c.needsConfirmation},{value:"confirmed_pending",label:c.confirmedPending},{value:"published",label:c.published},{value:"stale",label:c.stale}]} />
         </PageToolbar>}
         actions={<>
-          <Button variant="outline" onClick={() => void analyze()} disabled={busy}><ScanSearch />{c.analyzeRules}</Button>
+          {!readOnlyView && <Button variant="outline" onClick={() => void analyze()} disabled={busy}><ScanSearch />{c.analyzeRules}</Button>}
         </>}
       />
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
@@ -584,7 +608,7 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
               </Button>
             )}
           </div>
-          {selectedItems.length > 0 && <div role="region" aria-label={c.selectionActions} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/25 bg-primary/10 px-3 py-2">
+          {!readOnlyView && selectedItems.length > 0 && <div role="region" aria-label={c.selectionActions} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/25 bg-primary/10 px-3 py-2">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
               <span role="status" className="font-medium">{selectionSummary}</span>
               <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])} disabled={busy}>{c.clearSelection}</Button>
@@ -599,10 +623,10 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
           <ListViewport viewport={paging.viewport} label={c.tool}>
             <Table className="tool-review-table">
               <colgroup>{[40, 290, 128, 112, 84, 212, 148, 112].map((width, index) => <col key={index} style={{ width: index === 1 ? undefined : width }} />)}</colgroup>
-              <TableHeader><TableRow><TableHead className="w-10"><input ref={(node) => { if (node) node.indeterminate = someVisibleSelected }} className="size-4 accent-primary" type="checkbox" aria-label={c.selectVisible} title={c.selectVisible} checked={allVisibleSelected} disabled={busy || selectableVisibleItems.length === 0} onChange={(event) => toggleVisibleSelected(event.target.checked)} /></TableHead><TableHead>{c.tool}</TableHead><TableHead>{c.suggestion}</TableHead><TableHead>{c.effective}</TableHead><TableHead>{c.confidence}</TableHead><TableHead>{c.flags}</TableHead><TableHead>{t("status")}</TableHead><TableHead>{t("actions")}</TableHead></TableRow></TableHeader>
+              <TableHeader><TableRow><TableHead className="w-10">{!readOnlyView && <input ref={(node) => { if (node) node.indeterminate = someVisibleSelected }} className="size-4 accent-primary" type="checkbox" aria-label={c.selectVisible} title={c.selectVisible} checked={allVisibleSelected} disabled={busy || selectableVisibleItems.length === 0} onChange={(event) => toggleVisibleSelected(event.target.checked)} />}</TableHead><TableHead>{c.tool}</TableHead><TableHead>{c.suggestion}</TableHead><TableHead>{c.effective}</TableHead><TableHead>{c.confidence}</TableHead><TableHead>{c.flags}</TableHead><TableHead>{t("status")}</TableHead><TableHead>{t("actions")}</TableHead></TableRow></TableHeader>
               <TableBody>
-                {visibleItems.length === 0 ? <TableEmptyRow colSpan={8} title={busy ? t("loadingData") : error ? t("error") : query.trim() || serverFilter !== "__all" || statusFilter !== "__all" ? t("noMatchingRecords") : c.noData} /> : paging.items.map((item) => <TableRow key={item.id}>
-                  <TableCell><input className="size-4 accent-primary" type="checkbox" aria-label={`${c.selectRow}: ${item.tool_name}`} title={c.selectRow} checked={selectedIdSet.has(item.id)} disabled={busy} onChange={(event) => toggleSelected(item, event.target.checked)} /></TableCell>
+                {visibleItems.length === 0 ? <TableEmptyRow colSpan={8} title={busy ? t("loadingData") : error ? t("error") : query.trim() || origin !== "all" || serverFilter !== "__all" || statusFilter !== "__all" ? t("noMatchingRecords") : c.noData} /> : paging.items.map((item) => <TableRow key={item.id}>
+                  <TableCell>{canReviewClassification(item) && <input className="size-4 accent-primary" type="checkbox" aria-label={`${c.selectRow}: ${item.tool_name}`} title={c.selectRow} checked={selectedIdSet.has(item.id)} disabled={busy} onChange={(event) => toggleSelected(item, event.target.checked)} />}</TableCell>
                   <TableCell>
                     <div className="flex flex-wrap items-center gap-2"><span className="font-medium">{item.tool_name}</span><SourceBadge registrySource={item.registry_source} locale={locale} labels={c} /></div>
                     <div className="mt-0.5 max-w-96 truncate text-xs text-foreground/65" title={`${item.server_id}/${item.tool_id}`}>{sourceDisplayName(item, locale)} · {item.tool_id}</div>
@@ -612,7 +636,7 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
                   <TableCell className="font-mono text-xs">{Math.round(item.confidence * 100)}%</TableCell>
                   <TableCell><div className="flex flex-wrap gap-1">{item.destructive && <Badge variant="danger">{c.destructive}</Badge>}{item.idempotent && <Badge variant="outline">{c.idempotent}</Badge>}{!item.destructive && !item.idempotent && <span className="text-xs text-foreground/65">{c.noRiskFlag}</span>}</div></TableCell>
                   <TableCell><StatusBadge item={item} labels={c} /></TableCell>
-                  <TableCell><Button className="min-h-9" size="sm" variant="outline" disabled={busy} onClick={event => openReview(item, event.currentTarget)}>{c.edit}</Button></TableCell>
+                  <TableCell>{canReviewClassification(item) ? <Button className="min-h-9" size="sm" variant="outline" disabled={busy} onClick={event => openReview(item, event.currentTarget)}>{c.edit}</Button> : <span className="text-xs text-muted-foreground">{c.sourceManaged}</span>}</TableCell>
                 </TableRow>)}
               </TableBody>
             </Table>
@@ -666,6 +690,7 @@ export function publishedSelectionIds(selected: readonly ToolClassification[], r
 export async function publishClassificationBatches(selected: readonly ToolClassification[], publishBatch: (payload: { server_id: string; tool_ids: string[] }) => Promise<{ classifications: ToolClassification[] }>) {
   const groups = new Map<string, ToolClassification[]>()
   for (const item of selected) {
+    if (!canReviewClassification(item)) continue
     const group = groups.get(item.server_id)
     if (group) group.push(item)
     else groups.set(item.server_id, [item])
@@ -718,12 +743,14 @@ function SourceBadge({ registrySource, locale, labels }: { registrySource: ToolC
 }
 
 function sourceDisplayName(item: ToolClassification, locale: Locale) {
+  if (!canReviewClassification(item)) return serviceLabel(item.server_id, item.origin_server_id, item, locale === "zh-CN")
   return classificationOriginName(item, locale) ?? item.server_id
 }
 
 function suggestionSourceLabel(source: string, labels: Record<string, string>) {
   if (source === "annotation") return labels.sourceAnnotation
   if (source === "manual") return labels.sourceManual
+  if (source === "node_link") return labels.sourceNode
   return labels.sourceRule
 }
 

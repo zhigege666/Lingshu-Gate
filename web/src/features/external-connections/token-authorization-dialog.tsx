@@ -12,10 +12,12 @@ import { browserClientSettings, clientConfiguration } from "@/features/mcp-clien
 import { oauthError, oauthRequest, OAuthRequestError, type OAuthScopeGroup, type OAuthTool } from "./oauth-api"
 import { OAuthToolPicker } from "./oauth-tool-picker"
 import { McpAuthorizationEditor, McpPolicyDifference, QuotaSettings, validQuotas, type McpServerPolicy, type McpAuthorizationMode } from "./mcp-authorization-editor"
+import { isRemoteService, serviceOrigin, type ServiceOrigin } from "@/features/service-origin"
+import { ScopeDifference, scopeDifference } from "./oauth-scope-difference"
 import "./authorization-editor.css"
 
-type TokenOptions = { scope_editable?: boolean; catalog_complete?: boolean; revision: number; mode: "account" | "independent"; scopes: string[]; tool_ids: string[]; server_policies: McpServerPolicy[]; rate_per_minute: number | null; concurrency: number | null; csrf: string; catalog_revision: string; tools: OAuthTool[]; selected_tools?: OAuthTool[]; servers: { server_id: string; server_name: string | null; server_binding?: string; tool_count: number }[] }
-type TokenPreview = { confirmation: string; scopes: string[]; tool_ids: string[]; server_policies: McpServerPolicy[]; rate_per_minute: number; concurrency: number; added: string[]; removed: string[] }
+type TokenOptions = { scope_editable?: boolean; catalog_complete?: boolean; revision: number; mode: "account" | "independent"; scopes: string[]; tool_ids: string[]; server_policies: McpServerPolicy[]; rate_per_minute: number | null; concurrency: number | null; csrf: string; catalog_revision: string; tools: OAuthTool[]; selected_tools?: OAuthTool[]; servers: (ServiceOrigin & { server_id: string; server_name: string | null; server_binding?: string; tool_count: number })[] }
+type TokenPreview = { tools?: Record<string, OAuthTool>; confirmation: string; scopes: string[]; tool_ids: string[]; server_policies: McpServerPolicy[]; rate_per_minute: number; concurrency: number; added: string[]; removed: string[] }
 export function TokenAuthorizationDialog({ target, create, locale, t, onClose, onSaved, returnFocusState = "ready" }: { target: PersonalToken | null; create: boolean; locale: Locale; t: TFunction; onClose: () => void; onSaved: () => void; returnFocusState?: "pending" | "ready" | "error" }) {
   const zh = locale === "zh-CN"
   let user: any = undefined
@@ -87,7 +89,7 @@ export function TokenAuthorizationDialog({ target, create, locale, t, onClose, o
   useEffect(() => { if (open) { setOptions(null); setUncertain(false); void load() } return () => { generation.current++ } }, [target?.id, create])
   const groups: OAuthScopeGroup[] = useMemo(() => {
     const result = new Map((options?.servers || []).map(server => [server.server_id, { ...server, read_count: 0, write_count: 0 }]))
-    for (const tool of options?.selected_tools || []) if (!result.has(tool.server_id)) result.set(tool.server_id, { server_id: tool.server_id, server_name: tool.server_name || null, tool_count: 0, read_count: 0, write_count: 0 })
+    for (const tool of options?.selected_tools || []) if (!result.has(tool.server_id)) result.set(tool.server_id, { ...serviceOrigin(tool), server_id: tool.server_id, server_name: tool.server_name || null, tool_count: 0, read_count: 0, write_count: 0 })
     for (const policy of policies) if (!result.has(policy.server_id)) result.set(policy.server_id, { server_id: policy.server_id, server_name: null, tool_count: 0, read_count: 0, write_count: 0 })
     return [...result.values()]
   }, [options, policies])
@@ -105,8 +107,14 @@ export function TokenAuthorizationDialog({ target, create, locale, t, onClose, o
     try {
       const preview = await oauthRequest<TokenPreview>(`${path}/authorization-preview`, { ...body, csrf: options.csrf })
       if (current !== generation.current) return
+      // 同一服务内更换指定工具不会引起授权方式变化，确认时仍需明确列出来源和工具。
+      const previousTools = options.selected_tools || []
+      const chosen = new Set(preview.tool_ids)
+      const nextTools = preview.tools ? Object.values(preview.tools) : options.tools.filter(tool => chosen.has(tool.id))
+      const differences = scopeDifference(previousTools, preview.tool_ids, nextTools)
+      const showToolDetails = [...differences.added, ...differences.removed].some(tool => isRemoteService(tool, tool.server_id))
       if (!(await confirm({ title: zh ? "确认保存授权？" : "Save authorization?", description: target?.name || name,
-        details: <div className="space-y-2"><p>{zh ? "每分钟" : "Per minute"} {options.rate_per_minute ?? (zh ? "未设置" : "Not set")} → {preview.rate_per_minute} · {zh ? "并发" : "Concurrent"} {options.concurrency ?? (zh ? "未设置" : "Not set")} → {preview.concurrency}</p>{options.mode !== mode && <p>{zh ? "MCP 范围" : "MCP scope"}: {options.mode === "account" ? zh ? "跟随账号资源权限" : "Follows account resource access" : zh ? "独立 MCP 范围" : "Independent MCP scope"} → {mode === "account" ? zh ? "跟随账号资源权限" : "Follows account resource access" : zh ? "独立 MCP 范围" : "Independent MCP scope"}</p>}{[...options.scopes].sort().join(",") !== [...preview.scopes].sort().join(",") && <p>{zh ? "功能权限" : "Functional permissions"}: {options.scopes.join(", ")} → {preview.scopes.join(", ")}</p>}{(preview.added.length > 0 || preview.removed.length > 0) && <p>{zh ? "新增工具" : "Added tools"} {preview.added.length} · {zh ? "移除工具" : "Removed tools"} {preview.removed.length}</p>}<McpPolicyDifference before={options.server_policies} after={preview.server_policies} beforeSelected={[...(options.selected_tools || [])].map(tool => tool.server_id)} afterSelected={Object.keys(modes).filter(id => modes[id] === "selected")} zh={zh} /></div>, confirmText: zh ? "确认保存" : "Confirm", cancelText: t("cancel") }))) return
+        details: <div className="space-y-2"><p>{zh ? "每分钟" : "Per minute"} {options.rate_per_minute ?? (zh ? "未设置" : "Not set")} → {preview.rate_per_minute} · {zh ? "并发" : "Concurrent"} {options.concurrency ?? (zh ? "未设置" : "Not set")} → {preview.concurrency}</p>{options.mode !== mode && <p>{zh ? "MCP 范围" : "MCP scope"}: {options.mode === "account" ? zh ? "跟随账号资源权限" : "Follows account resource access" : zh ? "独立 MCP 范围" : "Independent MCP scope"} → {mode === "account" ? zh ? "跟随账号资源权限" : "Follows account resource access" : zh ? "独立 MCP 范围" : "Independent MCP scope"}</p>}{[...options.scopes].sort().join(",") !== [...preview.scopes].sort().join(",") && <p>{zh ? "功能权限" : "Functional permissions"}: {options.scopes.join(", ")} → {preview.scopes.join(", ")}</p>}{showToolDetails ? <ScopeDifference before={previousTools} selected={preview.tool_ids} catalog={nextTools} zh={zh} /> : (preview.added.length > 0 || preview.removed.length > 0) && <p>{zh ? "新增工具" : "Added tools"} {preview.added.length} · {zh ? "移除工具" : "Removed tools"} {preview.removed.length}</p>}<McpPolicyDifference groups={groups} before={options.server_policies} after={preview.server_policies} beforeSelected={previousTools.map(tool => tool.server_id)} afterSelected={nextTools.map(tool => tool.server_id)} zh={zh} /></div>, confirmText: zh ? "确认保存" : "Confirm", cancelText: t("cancel") }))) return
       if (current !== generation.current) return
       attempted = true
       const result = await oauthRequest<PersonalToken & { token?: string }>(`${path}/authorization`, { ...body, confirmation: preview.confirmation })
@@ -129,6 +137,9 @@ export function TokenAuthorizationDialog({ target, create, locale, t, onClose, o
         <Button disabled={busy} onClick={() => void load(true)}>{zh ? "刷新可授权范围" : "Refresh available scope"}</Button>
         <QuotaSettings rate={rate} concurrency={concurrency} onRate={setRate} onConcurrency={setConcurrency} disabled={busy} zh={zh} />
         <Collapse items={[{ key: "scopes", label: zh ? "功能权限" : "Functional permissions", children: <TokenScopeSelector options={getTokenScopeOptions(getAvailableTokenScopes(user), target?.scopes)} selected={scopes} locale={locale} disabled={busy || options.scope_editable === false} onChange={setScopes} /> }]} />
+        {mode === "account" && groups.some(group => isRemoteService(group, group.server_id)) && <p role="note">{zh
+          ? "跟随账号的令牌只可使用本地 MCP。要使用远程服务，请改为独立 MCP 范围，并重新选择需要的本地和远程服务。保存后无法恢复跟随模式。"
+          : "Account-based tokens cover local MCPs only. To use remote services, switch to independent scope and select the local and remote services you need. Saving this change permanently ends account mode."}</p>}
         {mode === "account" ? <div className="authorization-field"><span>{zh ? "跟随账号资源权限（现有模式）" : "Follows account resource access (existing mode)"}</span><Button disabled={busy || options.scope_editable === false} onClick={() => setMode("independent")}>{zh ? "改为独立 MCP 范围" : "Use independent MCP scope"}</Button></div> : <>
           <McpAuthorizationEditor groups={groups} policies={policies} modes={modes} onMode={changeMode} onAccess={(server, access) => setPolicies(current => current.map(policy => policy.server_id === server ? { ...policy, access } : policy))} canWrite={scopes.includes("tools.invoke") || scopes.includes("*")} disabled={busy || options.scope_editable === false} zh={zh} />
           {Object.values(modes).includes("selected") && <OAuthToolPicker tools={[...new Map([...(options.selected_tools || []).map(tool => ({ ...tool, currently_authorized: false })), ...options.tools].map(tool => [tool.id, tool])).values()].filter(tool => modes[tool.server_id] === "selected")} eligibleTools={options.tools.filter(tool => modes[tool.server_id] === "selected")} selected={selected} onChange={setSelected} zh={zh} disabled={busy || options.scope_editable === false} />}

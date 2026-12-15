@@ -2,7 +2,7 @@
 
 A self-hosted MCP gateway that connects tools, limits who can call them, and records what happened.
 
-[简体中文](README.zh-CN.md) · [Download 0.5.14](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.14) · [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Security](SECURITY.md)
+[简体中文](README.zh-CN.md) · [Download 0.5.15](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.15) · [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Security](SECURITY.md)
 
 <img src="docs/images/console/en-US/v0.5.0-discovery.png" alt="Lingshu Gate 0.5.0: per-authorization pinned tools, logical groups and bounded text previews" width="1200">
 
@@ -30,7 +30,7 @@ Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/). Read `data/initial-admin-
 
 ### Released Docker trial
 
-Verify and extract `lingshu-gate-v0.5.14-docker-compose.tar.gz`, enter that directory and run:
+Verify and extract `lingshu-gate-v0.5.15-docker-compose.tar.gz`, enter that directory and run:
 
 ```bash
 cp .env.quickstart.example .env.quickstart
@@ -64,6 +64,16 @@ For a source Docker build, run `mkdir -p runtime/workspace` and `docker compose 
 The [included demo walkthrough](docs/first-call.md) needs no external service account or desktop MCP client. Start the independent in-memory demo, connect it in Gate, review and publish three tools, then create a separate read-only caller. Follow `tools/list → gate_catalog_search → gate_tool_describe → gate_tool_invoke` using the returned tool reference and revision.
 
 Check the successful audit, deny a write with an unchanged counter, reject an invalid revision, stop/restart the demo and revoke the caller. Gate startup, tool discovery, classification confirmation and publication are separate steps; access still requires both resource grants and token scope.
+
+## 0.5.15 — Node links
+
+Connect your client to one Gate and use MCP services shared by other Gates. Any node can serve as the entry point. The user needs an account only on that node.
+
+- Pair each provider directly and verify its fingerprint. Gate prefers the local network, then the overlay network. Public and relay routes require explicit opt-in.
+- Providers choose what to share. The entry administrator grants local users access, and users select local and remote services together in **My authorizations**.
+- Upgrade each participating Gate before pairing. After configuring an identity, back up that node's database with `data_dir/node-identity.key`.
+
+See [Node links](docs/node-links.md), the [changelog](CHANGELOG.md) and the [bilingual release notes](packaging/release-notes.md).
 
 ## 0.5.14 — Configurable API token recovery
 
@@ -146,6 +156,7 @@ flowchart TB
 |---|---|---|
 | MCP gateway and transports | One authenticated Model Context Protocol endpoint; stateless JSON `/mcp`, remote MCP over Streamable HTTP, native stdio, explicit versions and bounded legacy negotiation. Tool aggregation, not generic resource/prompt hosting. | [Guide](docs/mcp-gateway.md) |
 | MCP groups and instance sessions | Logical groups reference existing instances without copying credentials or granting access; contract partitions and connection-bound sessions. | [Guide](docs/mcp-groups.md) |
+| Node links | Use one nearby Gate as the client endpoint. Pair peers, prefer private routes and grant access to shared MCPs through existing account and token controls. | [Guide](docs/node-links.md) |
 | On-demand tool discovery | Seven default entries, including read-only timeout outcome lookup, up to 20 authorized fixed tools/groups, and optional bounded text-result paging; each authorization retains its own scope. | [Guide](docs/on-demand-tools.md) |
 | Timeout outcome lookup — development | Structured MCP timeout facts and short-lived, identity-bound lookup of late replies from eligible shared stdio calls. Does not replay or cancel calls, establish remote exit status, or survive a Gate restart. | [Guide](docs/on-demand-tools.md#timed-out-request-outcomes) |
 | Argument policies | Exact equality, allowed values, numeric ranges and string prefixes on effective arguments; pure preview and revisioned audited saves. | [Guide](docs/argument-policies.md) |
@@ -241,6 +252,7 @@ Native archives bundle Gate, not every project runtime. Downstream launch and bu
 
 - [MCP gateway, protocols, tool grants and file references](docs/mcp-gateway.md)
 - [MCP groups and routing contracts](docs/mcp-groups.md)
+- [Node links and delegated MCP sharing](docs/node-links.md)
 - [On-demand tools discovery](docs/on-demand-tools.md)
 - [Accounts, configuration, credentials and runtime policy](docs/configuration.md)
 - [Business accounts and agent-browser bindings](docs/business-credentials.md)

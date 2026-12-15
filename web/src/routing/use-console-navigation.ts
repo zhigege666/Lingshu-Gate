@@ -15,8 +15,9 @@ export function useConsoleNavigation(options: {
   t: TFunction
   can: (permission: string) => boolean
   authenticated: boolean
+  adminSession?: boolean
 }) {
-  const { locale, t, can, authenticated } = options
+  const { locale, t, can, authenticated, adminSession } = options
 
   return useMemo(() => {
     const copy = navigationCopy(locale)
@@ -26,7 +27,7 @@ export function useConsoleNavigation(options: {
     }))
     const navById = Object.fromEntries(nav.map((item) => [item.id, item])) as Record<ConsoleView, ConsoleNavItem>
     const canAccessView = (item: ConsoleNavItem | undefined) => Boolean(
-      item && can(item.permission) && (!item.requiresAuthentication || authenticated),
+      item && can(item.permission) && (!item.requiresAuthentication || authenticated) && (!item.requiresAdminSession || adminSession),
     )
     const navGroups = CONSOLE_SECTION_ORDER.map((section) => ({
       title: copy.sections[section],
@@ -34,5 +35,5 @@ export function useConsoleNavigation(options: {
     })).filter((group) => group.items.length > 0)
 
     return { nav, navById, navGroups, canAccessView }
-  }, [authenticated, can, locale, t])
+  }, [authenticated, adminSession, can, locale, t])
 }

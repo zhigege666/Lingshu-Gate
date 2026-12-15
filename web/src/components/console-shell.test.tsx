@@ -17,11 +17,11 @@ const user: AuthUser = {
   permissions: [], status: "active", must_change_password: false, auth_type: "session", scopes: [],
 }
 
-function NavigationFixture({ permissions, authenticated = true, view = "tools", locale = "zh-CN" }: {
-  permissions: string[]; authenticated?: boolean; view?: ConsoleView; locale?: Locale
+function NavigationFixture({ permissions, authenticated = true, adminSession = true, view = "tools", locale = "zh-CN" }: {
+  permissions: string[]; authenticated?: boolean; adminSession?: boolean; view?: ConsoleView; locale?: Locale
 }) {
   const t: TFunction = key => translate(locale, key)
-  const { navGroups, navById } = useConsoleNavigation({ locale, t, can: permission => permissions.includes(permission), authenticated })
+  const { navGroups, navById } = useConsoleNavigation({ locale, t, can: permission => permissions.includes(permission), authenticated, adminSession })
   return <ConsoleShell view={view} title={navById[view].label} user={user} version="test" groups={navGroups} items={navById} busy={false}
     onNavigate={() => {}} onRefresh={() => {}} onSearch={() => {}} onLogout={() => {}}>
     <PageHeader title={navById[view].label} />
@@ -61,6 +61,15 @@ describe("控制台直接导航", () => {
       const link = [...html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)].find(match => match[1] === `#/${route}`)
       expect(link?.[2]).toContain(`>${label}</span>`)
     }
+  })
+
+  it("节点互联仅对有系统设置权限的管理员会话开放", () => {
+    const permissions = ["system_settings.manage"]
+    expect(navigationMarkup({ permissions })).toContain("节点互联")
+    expect(navigationMarkup({ permissions, locale: "en-US" })).toContain("Node links")
+    expect(navigationMarkup({ permissions, authenticated: false })).not.toContain("#/nodeLinks")
+    expect(navigationMarkup({ permissions, adminSession: false })).not.toContain("#/nodeLinks")
+    expect(navigationMarkup({ permissions: ["operations.manage"] })).not.toContain("#/nodeLinks")
   })
 
   it("受限账号只看到实际授权的页面", () => {
