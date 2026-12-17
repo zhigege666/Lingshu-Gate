@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { Button, Collapse, Input, Radio } from "antd"
+import { Button, Collapse, Input, Radio, Tooltip } from "antd"
 import { useAuth } from "@/components/auth-gate"
 import { FormDialog } from "@/components/form-dialog"
 import { useConfirm } from "@/components/confirm-dialog"
@@ -11,7 +11,7 @@ import type { Locale, TFunction } from "@/i18n"
 import { browserClientSettings, clientConfiguration } from "@/features/mcp-client-settings"
 import { oauthError, oauthRequest, OAuthRequestError, type OAuthScopeGroup, type OAuthTool } from "./oauth-api"
 import { OAuthToolPicker } from "./oauth-tool-picker"
-import { McpAuthorizationEditor, McpPolicyDifference, QuotaSettings, validQuotas, type McpServerPolicy, type McpAuthorizationMode } from "./mcp-authorization-editor"
+import { McpAuthorizationEditor, McpPolicyDifference, QuotaSettings, clearServersAuthorization, selectContinuousServers, validQuotas, type McpServerPolicy, type McpAuthorizationMode } from "./mcp-authorization-editor"
 import { isRemoteService, serviceOrigin, type ServiceOrigin } from "@/features/service-origin"
 import { ScopeDifference, scopeDifference } from "./oauth-scope-difference"
 import "./authorization-editor.css"
@@ -65,6 +65,7 @@ export function TokenAuthorizationDialog({ target, create, locale, t, onClose, o
   async function close() {
     if (busy) return
     if (!secret) { await closeDraft(); return }
+    if (copied || copiedConfig) { finishClose(); return }
     if (await confirm({ title: zh ? "令牌已创建" : "Token created", description: zh ? "请确认已保存令牌；能否再次回显取决于系统设置。" : "Confirm that you saved the token. Recovery depends on the system setting.", confirmText: zh ? "已保存，关闭" : "Saved; close", cancelText: zh ? "返回保存" : "Return to save" })) finishClose()
   }
   async function load(reconcile = false) {
@@ -93,10 +94,29 @@ export function TokenAuthorizationDialog({ target, create, locale, t, onClose, o
     for (const policy of policies) if (!result.has(policy.server_id)) result.set(policy.server_id, { server_id: policy.server_id, server_name: null, tool_count: 0, read_count: 0, write_count: 0 })
     return [...result.values()]
   }, [options, policies])
+  const allTools = useMemo(() => [...(options?.tools || []), ...(options?.selected_tools || [])], [options])
+  const canWrite = scopes.includes("tools.invoke") || scopes.includes("*")
+  const scopeDisabled = busy || options?.scope_editable === false
+  const overContinuousLimit = groups.length > 100
+  const allContinuousRead = groups.length > 0 && policies.length === groups.length && !selected.length && policies.every(policy => policy.access === "read")
+  const allContinuousWrite = groups.length > 0 && policies.length === groups.length && !selected.length && policies.every(policy => policy.access === "write")
+  const hasAnyMcpSelection = selected.length > 0 || policies.length > 0 || Object.values(modes).some(item => item !== "none")
   function changeMode(server: string, next: McpAuthorizationMode) {
     setModes(current => ({ ...current, [server]: next }))
     setPolicies(current => [...current.filter(policy => policy.server_id !== server), ...(next === "continuous" ? [{ server_id: server, server_binding: options?.servers.find(item => item.server_id === server)?.server_binding, mode: "continuous" as const, access: "read" as const }] : [])])
-    if (next !== "selected") setSelected(current => current.filter(id => [...(options?.tools || []), ...(options?.selected_tools || [])].find(tool => tool.id === id)?.server_id !== server))
+    if (next !== "selected") setSelected(current => current.filter(id => allTools.find(tool => tool.id === id)?.server_id !== server))
+  }
+  function chooseContinuous(access: "read" | "write") {
+    if (!options || scopeDisabled || !groups.length || overContinuousLimit || (access === "write" && !canWrite)) return
+    const next = selectContinuousServers({ groups, tools: allTools, selected, policies, modes, access })
+    setSelected(next.selected); setPolicies(next.policies); setModes(next.modes)
+  }
+  function handleBulkFiltered(serverIds: string[], action: "continuous-read" | "continuous-write" | "none") {
+    if (!options || scopeDisabled || !serverIds.length || (action !== "none" && serverIds.length > 100) || (action === "continuous-write" && !canWrite)) return
+    const next = action === "none"
+      ? clearServersAuthorization({ tools: allTools, selected, policies, modes, serverIds })
+      : selectContinuousServers({ groups, tools: allTools, selected, policies, modes, access: action === "continuous-write" ? "write" : "read", serverIds })
+    setSelected(next.selected); setPolicies(next.policies); setModes(next.modes)
   }
   async function save() {
     if (locked.current || !options || uncertain || !validQuotas(rate, concurrency) || !scopes.length || (!target && !name.trim())) return
@@ -127,7 +147,7 @@ export function TokenAuthorizationDialog({ target, create, locale, t, onClose, o
       setError(oauthError(cause, zh))
     } } finally { locked.current = false; if (current === generation.current) setBusy(false) }
   }
-  return <><FormDialog onCloseAutoFocus={event => { event.preventDefault(); editFocusPending.current = true; restoreEditFocus() }} open={open} title={target ? zh ? "调整授权" : "Adjust authorization" : zh ? "创建 API 令牌" : "Create API token"} description={target ? `${target.name} · ${target.token_prefix}` : undefined} closeLabel={t("close")} className="max-w-6xl" pending={busy} dirty={dirty || Boolean(secret)} error={error} onClose={() => void close()} footer={secret ? <><Button onClick={() => void close()}>{t("close")}</Button><Button onClick={async () => { try { await navigator.clipboard.writeText(secret); setCopied(true) } catch { setError(zh ? "复制失败，请手动复制。" : "Copy failed. Copy manually.") } }}>{copied ? zh ? "已复制" : "Copied" : zh ? "复制令牌" : "Copy token"}</Button><Button type="primary" onClick={async () => { try { await navigator.clipboard.writeText(clientConfiguration(browserClientSettings(window.location.origin), secret)); setCopiedConfig(true) } catch { setError(zh ? "复制配置失败，请检查客户端设置。" : "Copy failed. Check the client settings.") } }}>{copiedConfig ? zh ? "配置已复制" : "Copied" : zh ? "复制客户端配置" : "Copy client configuration"}</Button></> : <><Button disabled={busy} onClick={() => void close()}>{t("cancel")}</Button><Button type="primary" disabled={busy || !options || uncertain || !validQuotas(rate, concurrency) || !scopes.length || (!target && !name.trim()) || (Boolean(target) && !dirty)} onClick={() => void save()}>{zh ? "保存授权" : "Save authorization"}</Button></>}>
+  return <><FormDialog onCloseAutoFocus={event => { event.preventDefault(); editFocusPending.current = true; restoreEditFocus() }} open={open} title={target ? zh ? "调整授权" : "Adjust authorization" : zh ? "创建 API 令牌" : "Create API token"} description={target ? `${target.name} · ${target.token_prefix}` : undefined} closeLabel={t("close")} className="max-w-6xl" pending={busy} dirty={dirty || (Boolean(secret) && !copied && !copiedConfig)} error={error} onClose={() => void close()} footer={secret ? <><Button onClick={() => void close()}>{t("close")}</Button><Button onClick={async () => { try { await navigator.clipboard.writeText(secret); setCopied(true); setError("") } catch { setError(zh ? "复制失败，请手动复制。" : "Copy failed. Copy manually.") } }}>{copied ? zh ? "已复制" : "Copied" : zh ? "复制令牌" : "Copy token"}</Button><Button type="primary" onClick={async () => { try { await navigator.clipboard.writeText(clientConfiguration(browserClientSettings(window.location.origin), secret)); setCopiedConfig(true); setError("") } catch { setError(zh ? "复制配置失败，请检查客户端设置。" : "Copy failed. Check the client settings.") } }}>{copiedConfig ? zh ? "配置已复制" : "Copied" : zh ? "复制客户端配置" : "Copy client configuration"}</Button></> : <><Button disabled={busy} onClick={() => void close()}>{t("cancel")}</Button><Button type="primary" disabled={busy || !options || uncertain || !validQuotas(rate, concurrency) || !scopes.length || (!target && !name.trim()) || (Boolean(target) && !dirty)} onClick={() => void save()}>{zh ? "保存授权" : "Save authorization"}</Button></>}>
     {secret ? <div><p>{zh ? "请保存令牌；能否再次回显取决于系统设置。" : "Save the token. Recovery depends on the system setting."}</p><code className="block break-all rounded border p-3">{secret}</code></div> : <div className="space-y-4">
       {!options && <Button loading={busy} onClick={() => void load()}>{zh ? "读取授权范围" : "Load authorization scope"}</Button>}
       {uncertain && <div role="alert">{zh ? "保存结果未知。草稿已保留，请先读取实际记录；不要重复创建令牌。" : "Save result unknown. Your draft is retained. Read the saved state before retrying; do not create another token."}<Button onClick={() => void load(true)}>{zh ? "读取实际记录" : "Read saved state"}</Button></div>}
@@ -140,10 +160,21 @@ export function TokenAuthorizationDialog({ target, create, locale, t, onClose, o
         {mode === "account" && groups.some(group => isRemoteService(group, group.server_id)) && <p role="note">{zh
           ? "跟随账号的令牌只可使用本地 MCP。要使用远程服务，请改为独立 MCP 范围，并重新选择需要的本地和远程服务。保存后无法恢复跟随模式。"
           : "Account-based tokens cover local MCPs only. To use remote services, switch to independent scope and select the local and remote services you need. Saving this change permanently ends account mode."}</p>}
-        {mode === "account" ? <div className="authorization-field"><span>{zh ? "跟随账号资源权限（现有模式）" : "Follows account resource access (existing mode)"}</span><Button disabled={busy || options.scope_editable === false} onClick={() => setMode("independent")}>{zh ? "改为独立 MCP 范围" : "Use independent MCP scope"}</Button></div> : <>
-          <McpAuthorizationEditor groups={groups} policies={policies} modes={modes} onMode={changeMode} onAccess={(server, access) => setPolicies(current => current.map(policy => policy.server_id === server ? { ...policy, access } : policy))} canWrite={scopes.includes("tools.invoke") || scopes.includes("*")} disabled={busy || options.scope_editable === false} zh={zh} />
-          {Object.values(modes).includes("selected") && <OAuthToolPicker tools={[...new Map([...(options.selected_tools || []).map(tool => ({ ...tool, currently_authorized: false })), ...options.tools].map(tool => [tool.id, tool])).values()].filter(tool => modes[tool.server_id] === "selected")} eligibleTools={options.tools.filter(tool => modes[tool.server_id] === "selected")} selected={selected} onChange={setSelected} zh={zh} disabled={busy || options.scope_editable === false} />}
-          {!selected.length && !policies.length && <Radio checked>{zh ? "仅控制功能，不开放业务 MCP" : "Control functions only; no business MCP access"}</Radio>}
+        {mode === "account" ? <div className="authorization-field"><span>{zh ? "跟随账号资源权限（现有模式）" : "Follows account resource access (existing mode)"}</span><Button disabled={scopeDisabled} onClick={() => setMode("independent")}>{zh ? "改为独立 MCP 范围" : "Use independent MCP scope"}</Button></div> : <>
+          <div className="authorization-bulk-bar" role="group" aria-label={zh ? "批量持续授权" : "Bulk continuous authorization"}>
+            <span className="authorization-bulk-label">{zh ? "批量持续授权" : "Bulk continuous"}</span>
+            <Tooltip title={overContinuousLimit ? (zh ? "单次最多 100 个 MCP，请先搜索或筛选后再批量持续授权" : "Up to 100 MCPs; search or filter MCPs before applying") : undefined}>
+              <span className="inline-flex"><Button size="small" className={allContinuousRead ? "authorization-preset-active" : undefined} aria-pressed={allContinuousRead} disabled={scopeDisabled || !groups.length || overContinuousLimit} onClick={() => chooseContinuous("read")}>{zh ? "全部持续授权（只读）" : "Continuous read for all MCPs"}</Button></span>
+            </Tooltip>
+            <Tooltip title={overContinuousLimit ? (zh ? "单次最多 100 个 MCP，请先搜索或筛选后再批量持续授权" : "Up to 100 MCPs; search or filter MCPs before applying") : !canWrite ? (zh ? "功能权限未勾选 tools.invoke（写入工具）" : "Functional permissions do not include tools.invoke") : undefined}>
+              <span className="inline-flex"><Button size="small" className={allContinuousWrite ? "authorization-preset-active" : undefined} aria-pressed={allContinuousWrite} disabled={scopeDisabled || !groups.length || !canWrite || overContinuousLimit} onClick={() => chooseContinuous("write")}>{zh ? "全部持续授权（读写）" : "Continuous read/write for all MCPs"}</Button></span>
+            </Tooltip>
+            <Button size="small" className="authorization-bulk-reset" disabled={scopeDisabled || !hasAnyMcpSelection} onClick={() => { setSelected([]); setPolicies([]); setModes({}) }}>{zh ? "清空业务 MCP" : "Clear business MCPs"}</Button>
+          </div>
+          <McpAuthorizationEditor groups={groups} policies={policies} modes={modes} onMode={changeMode} onAccess={(server, access) => setPolicies(current => current.map(policy => policy.server_id === server ? { ...policy, access } : policy))} onBulkFiltered={handleBulkFiltered} showModeFilter canWrite={canWrite} disabled={scopeDisabled} zh={zh} />
+          {(overContinuousLimit || !canWrite) && <p className="text-xs text-muted-foreground">{overContinuousLimit ? (zh ? "当前 MCP 超过 100 个，请先在上方搜索或筛选后再批量持续授权。" : "More than 100 MCPs available; search or filter above before applying bulk continuous policies.") : (zh ? "当前功能权限未包含 tools.invoke，持续读写已禁用。" : "Functional permissions exclude tools.invoke, so continuous read/write is disabled.")}</p>}
+          {Object.values(modes).includes("selected") && <OAuthToolPicker tools={[...new Map([...(options.selected_tools || []).map(tool => ({ ...tool, currently_authorized: false })), ...options.tools].map(tool => [tool.id, tool])).values()].filter(tool => modes[tool.server_id] === "selected")} eligibleTools={options.tools.filter(tool => modes[tool.server_id] === "selected")} selected={selected} onChange={setSelected} zh={zh} disabled={scopeDisabled} />}
+          {!selected.length && !policies.length && <p className="text-xs text-muted-foreground">{zh ? "当前状态：仅控制功能，不开放业务 MCP。" : "Current mode: Control functions only; no business MCP access."}</p>}
         </>}
       </>}
     </div>}

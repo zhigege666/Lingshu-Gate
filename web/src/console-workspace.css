@@ -107,8 +107,8 @@
 }
 
 .console-account .ant-avatar {
-  background: #2264d6;
-  color: #fff;
+  background: hsl(var(--action-primary));
+  color: hsl(var(--primary-foreground));
 }
 
 .console-account-menu {
@@ -1072,6 +1072,9 @@
 .delivery-records-table thead { position: sticky; top: 0; z-index: 2; background: hsl(var(--card)); }
 .delivery-records-table th:last-child, .delivery-records-table td:last-child { position: sticky; right: 0; background: hsl(var(--card)); }
 .delivery-records-table th:last-child { z-index: 3; }
+.delivery-records-table tbody tr[data-state="selected"] > td:last-child { background: hsl(var(--muted)); }
+.delivery-records-table tbody tr:hover > td:last-child { background: color-mix(in hsl, hsl(var(--muted)) 50%, hsl(var(--card))); }
+@media (hover: hover) { .delivery-records-table tbody tr:focus-within > td:last-child { background: hsl(var(--accent)); } }
 .delivery-task-actions { position: sticky; bottom: 0; z-index: 3; background: hsl(var(--card)); padding-bottom: var(--space-3); }
 
 /* A delivery task owns the workspace; history opens separately on demand. */

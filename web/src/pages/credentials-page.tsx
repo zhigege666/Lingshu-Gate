@@ -61,7 +61,7 @@ function SharedServiceCredentialsPage({ locale, t }: { locale: Locale; t: TFunct
   const [detail, setDetail] = useState<{ title: string; body: unknown } | null>(null)
   const [query, setQuery] = useState("")
   const { confirm, confirmDialog } = useConfirm(t)
-  const closeEditor = useDraftCloseGuard({ dirty: JSON.stringify(form) !== JSON.stringify(baseline.current) || (Boolean(selectedId) && secretMode !== "keep"), pending: busy, locale, confirm, onClose: () => { setEditorOpen(false); setForm({ ...emptyForm }); setFormError(null) } })
+  const closeEditor = useDraftCloseGuard({ dirty: JSON.stringify(form) !== JSON.stringify(baseline.current) || (Boolean(selectedId) && secretMode !== "keep"), pending: busy, locale, confirm, onClose: () => { setEditorOpen(false); setSelectedId(""); setSelectedRevision(""); setForm({ ...emptyForm }); setFormError(null) } })
   const filteredCredentials = useMemo(() => {
     const needle = query.trim().toLowerCase()
     if (!needle) return credentials
@@ -70,7 +70,7 @@ function SharedServiceCredentialsPage({ locale, t }: { locale: Locale; t: TFunct
 
   const paging = useListPage(filteredCredentials, query)
 
-  usePageRefresh(load, busy)
+  usePageRefresh(load, busy || editorOpen)
   useEffect(() => { void load() }, [])
   useEffect(() => { writeKey.current = null }, [form, secretMode, selectedId, selectedRevision])
 
@@ -133,12 +133,12 @@ function SharedServiceCredentialsPage({ locale, t }: { locale: Locale; t: TFunct
       if (selectedId && JSON.stringify(form.http_scopes) === JSON.stringify(baseline.current.http_scopes)) delete payload.http_scopes
       else if (payload.http_scopes) payload.http_scopes = payload.http_scopes.map(({ server_id, origin }) => ({ server_id, origin }))
       const credential = selectedId ? await api.updateCredential(selectedId, payload) : await api.createCredential(payload)
-      setSelectedId(credential.id)
-      setSelectedRevision(credential.updated_at)
-      setForm({ name: credential.name, value: null, description: credential.description })
       setMessage(`${t("saved")}: ${credential.id}${credential.value_saved ? (locale === "zh-CN" ? "；后续请求使用新凭据，连接尚未验证。" : "; subsequent requests use the new credential. The connection has not been verified.") : ""}`)
-      await load()
       setEditorOpen(false)
+      setSelectedId("")
+      setSelectedRevision("")
+      setForm({ ...emptyForm })
+      await load().catch(err => setError(err instanceof Error ? err.message : String(err)))
     } catch (err) {
       setFormError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -219,19 +219,19 @@ function SharedServiceCredentialsPage({ locale, t }: { locale: Locale; t: TFunct
             <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void readLatestCredential()}>{locale === "zh-CN" ? "读取当前凭据版本" : "Read current credential revision"}</Button>
             {latestCredential && <><p>{locale === "zh-CN" ? "当前已保存版本" : "Current saved revision"}: {latestCredential.updated_at}</p><p>{locale === "zh-CN" ? "名称 / 说明" : "Name / description"}: {latestCredential.name} / {latestCredential.description || "—"}</p><p>{locale === "zh-CN" ? "HTTP 用途" : "HTTP targets"}: {(latestCredential.http_scopes || []).map(scope => `${scope.server_id} → ${scope.origin}`).join("; ") || "—"}</p><p>{locale === "zh-CN" ? "核对差异后，可用该版本提交当前表单；保持凭据值会保留服务器当前的秘密。" : "After reviewing differences, use this revision with your current form. Keeping the secret preserves the value currently stored on the server."}</p><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { setSelectedRevision(latestCredential.updated_at); writeKey.current = null; setFormError(null); setLatestCredential(null) }}>{locale === "zh-CN" ? "使用此版本继续编辑" : "Use this revision and continue editing"}</Button></>}
           </section>}
-          <Field id="credential-name" label={t("name")}><Input id="credential-name" value={form.name} disabled={busy} aria-required="true" aria-invalid={showValidation && nameInvalid || undefined} aria-describedby={showValidation && nameInvalid ? "credential-name-error" : undefined} onChange={event => setForm(current => ({ ...current, name: event.target.value }))} placeholder="SERVICE_PASSWORD" />{showValidation && nameInvalid && <span id="credential-name-error" className="text-xs text-destructive">{t("required")}</span>}</Field>
+          <Field id="credential-name" label={t("name")}><Input id="credential-name" value={form.name} disabled={busy} aria-required="true" aria-invalid={showValidation && nameInvalid || undefined} aria-describedby={showValidation && nameInvalid ? "credential-name-error" : undefined} onChange={event => setForm(current => ({ ...current, name: event.target.value }))} placeholder="SERVICE_PASSWORD" />{showValidation && nameInvalid && <span id="credential-name-error" role="alert" className="text-xs text-destructive">{t("required")}</span>}</Field>
           {selectedId && <Field id="credential-secret-mode" label={c.secretMode} help={`${c.keepHint} ${t("credentialRefHint")}`} helpId="credential-secret-mode-hint" zh={locale === "zh-CN"}><FilterRadio id="credential-secret-mode" hideLabel label={c.secretMode} aria-describedby="credential-secret-mode-hint" value={secretMode} disabled={busy} onChange={value => { const mode = value as "keep" | "replace"; setSecretMode(mode); setForm(current => ({ ...current, value: mode === "keep" ? null : "" })) }} options={[{ value: "keep", label: c.keep }, { value: "replace", label: c.replace }]} /></Field>}
-          {(!selectedId || secretMode === "replace") && <Field id="credential-value" label={t("credentialValue")} help={selectedId ? c.replaceHint : `${c.replaceHint} ${t("credentialRefHint")}`} helpId="credential-value-hint" zh={locale === "zh-CN"}><Input id="credential-value" type="password" autoComplete="new-password" value={form.value || ""} disabled={busy} aria-required="true" aria-invalid={showValidation && valueInvalid || undefined} aria-describedby={showValidation && valueInvalid ? "credential-value-error credential-value-hint" : "credential-value-hint"} onChange={event => setForm(current => ({ ...current, value: event.target.value }))} />{showValidation && valueInvalid && <span id="credential-value-error" className="text-xs text-destructive">{t("required")}</span>}</Field>}
+          {(!selectedId || secretMode === "replace") && <Field id="credential-value" label={t("credentialValue")} help={selectedId ? c.replaceHint : `${c.replaceHint} ${t("credentialRefHint")}`} helpId="credential-value-hint" zh={locale === "zh-CN"}><Input id="credential-value" type="password" autoComplete="new-password" value={form.value || ""} disabled={busy} aria-required="true" aria-invalid={showValidation && valueInvalid || undefined} aria-describedby={showValidation && valueInvalid ? "credential-value-error credential-value-hint" : "credential-value-hint"} onChange={event => setForm(current => ({ ...current, value: event.target.value }))} />{showValidation && valueInvalid && <span id="credential-value-error" role="alert" className="text-xs text-destructive">{form.value === "***" ? (locale === "zh-CN" ? "不能直接提交掩码“***”，请输入真实凭据值。" : "Cannot submit masked placeholder \"***\"; enter the real credential value.") : t("required")}</span>}</Field>}
           <Field id="credential-description" label={t("description")}><Textarea id="credential-description" value={form.description || ""} disabled={busy} onChange={event => setForm(current => ({ ...current, description: event.target.value }))} /></Field>
           <Field id="credential-http-scopes" label={locale === "zh-CN" ? "HTTP MCP 用途" : "HTTP MCP targets"}>
-            <div id="credential-http-scopes" className="space-y-2">
+            <div className="space-y-2">
               <p className="text-xs text-muted-foreground">{locale === "zh-CN" ? "指定可使用此凭据的服务 ID 和源地址（协议、主机、端口）。留空时不能用于新的 HTTP MCP 连接；Git、构建等其他用途保持各自规则。" : "Choose the service ID and origin (scheme, host and port) allowed to use this credential. Empty targets cannot authorize new HTTP MCP connections; Git and build credentials retain their own rules."}</p>
               {(form.http_scopes || []).map((scope, index) => <div key={index} className="flex flex-wrap items-center gap-2">
-                <Input className="min-w-0 flex-1" aria-label={`${locale === "zh-CN" ? "允许的服务 ID" : "Allowed service ID"} ${index + 1}`} placeholder="service-id" value={scope.server_id} disabled={busy} onChange={event => setForm(current => ({ ...current, http_scopes: current.http_scopes?.map((item, i) => i === index ? { ...item, server_id: event.target.value, server_binding: undefined } : item) }))} />
+                <Input id={index === 0 ? "credential-http-scopes" : undefined} className="min-w-0 flex-1" aria-label={`${locale === "zh-CN" ? "允许的服务 ID" : "Allowed service ID"} ${index + 1}`} placeholder="service-id" value={scope.server_id} disabled={busy} onChange={event => setForm(current => ({ ...current, http_scopes: current.http_scopes?.map((item, i) => i === index ? { ...item, server_id: event.target.value, server_binding: undefined } : item) }))} />
                 <Input className="min-w-0 flex-[2]" aria-label={`${locale === "zh-CN" ? "允许的源地址" : "Allowed origin"} ${index + 1}`} placeholder="https://service.example:443" value={scope.origin} disabled={busy} onChange={event => setForm(current => ({ ...current, http_scopes: current.http_scopes?.map((item, i) => i === index ? { ...item, origin: event.target.value, server_binding: undefined } : item) }))} />
                 <Button type="button" variant="ghost" size="sm" disabled={busy} aria-label={`${locale === "zh-CN" ? "移除 HTTP 用途" : "Remove HTTP target"} ${index + 1}`} onClick={() => setForm(current => ({ ...current, http_scopes: current.http_scopes?.filter((_, i) => i !== index) }))}>{locale === "zh-CN" ? "移除" : "Remove"}</Button>
               </div>)}
-              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setForm(current => ({ ...current, http_scopes: [...(current.http_scopes || []), { server_id: "", origin: "" }] }))}>{locale === "zh-CN" ? "添加 HTTP 用途" : "Add HTTP target"}</Button>
+              <Button id={(form.http_scopes || []).length === 0 ? "credential-http-scopes" : undefined} type="button" size="sm" variant="outline" disabled={busy} onClick={() => setForm(current => ({ ...current, http_scopes: [...(current.http_scopes || []), { server_id: "", origin: "" }] }))}>{locale === "zh-CN" ? "添加 HTTP 用途" : "Add HTTP target"}</Button>
             </div>
           </Field>
         </form>
@@ -239,7 +239,7 @@ function SharedServiceCredentialsPage({ locale, t }: { locale: Locale; t: TFunct
 
         <Card className="maintenance-list-card">
           <CardContent className="maintenance-list-content p-3 md:p-4">
-            <ListViewport viewport={paging.viewport} label={t("toolShowing")}>
+            <ListViewport viewport={paging.viewport} label={t("credentials")}>
             <Table className="maintenance-table maintenance-credential-table">
               <TableHeader><TableRow><TableHead>{t("id")}</TableHead><TableHead>{t("name")}</TableHead><TableHead>{t("description")}</TableHead><TableHead>{t("updatedAt")}</TableHead><TableHead>{t("actions")}</TableHead></TableRow></TableHeader>
               <TableBody>

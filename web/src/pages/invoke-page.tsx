@@ -130,6 +130,7 @@ function InvokeWorkspace({locale,t,tools,servers,toolsLoaded,toolsError,selected
     if (!draft || draft.pending) return false
     const changed=changeInvokeArgument(draft,path,value,intent)
     if (!changed.ok) {if (changed.reason === "pending-entry") blockPendingEntries();return false}
+    setUndo(null)
     patch({text:changed.text,pendingEntries:changed.pendingEntries,source:"edited",error:null})
     return true
   }
@@ -179,10 +180,10 @@ function InvokeWorkspace({locale,t,tools,servers,toolsLoaded,toolsError,selected
           </div>
           {selectedTool && <details className="invoke-tool-details"><summary>{c.toolDetails} <Tag color={access?.access === "write" ? "orange" : undefined}>{accessLabel}</Tag></summary><dl><dt>{c.serviceId}</dt><dd><code>{service?.id || "—"}</code></dd><dt>{c.tool}</dt><dd><code>{selectedTool.id}</code></dd></dl>{selectedTool.description && <p className="invoke-tool-description">{selectedTool.description}</p>}</details>}
         </section> : undefined}/>
-    {toolsError && <Alert type="error" showIcon title={c.loadFailed} description={toolsError} action={<Button size="small" onClick={onRefresh}>{c.retry}</Button>}/>}
+    {toolsError && <Alert type="error" showIcon title={c.loadFailed} description={toolsError} action={<Button size="small" disabled={!toolsLoaded && !toolsError} onClick={onRefresh}>{c.retry}</Button>}/>}
     {!toolsLoaded && !toolsError ? <div className="invoke-loading"><Spin/><span>{c.loading}</span></div> : <>
       {unavailable && <Alert type="warning" showIcon title={c.unavailable}/>}
-      {!groups.length ? <Empty description={<><strong>{c.empty}</strong><p>{c.emptyHint}</p></>}/> : <>
+      {!groups.length && !toolsError ? <Empty description={<><strong>{c.empty}</strong><p>{c.emptyHint}</p></>}/> : !groups.length ? null : <>
         <div className="invoke-workbench"><div className="invoke-input-pane">
         <section className="invoke-parameters" aria-label={c.configure}>
           {selectedTool && draft ? <>
@@ -193,7 +194,7 @@ function InvokeWorkspace({locale,t,tools,servers,toolsLoaded,toolsError,selected
             {draft.error && <Alert type="error" showIcon role="alert" title={draft.error}/>}
             {draft.mode === "form" && parsed.ok ? <ArgumentForm key={key} schema={selectedTool.input_schema} value={parsed.value} disabled={runningHere} c={c} issues={issues} pendingEntries={draft.pendingEntries} onPendingEntryChange={changePendingEntry} onChange={changeField} onJSON={()=>switchMode("json")}/> : <>
               <div className="invoke-json-toolbar"><label htmlFor="invoke-arguments">{c.json}</label><div><Button type="link" size="small" icon={<Braces size={15}/>} disabled={runningHere} onClick={format}>{c.format}</Button><Button type="link" size="small" aria-expanded={docsOpen} onClick={()=>setDocsOpen(!docsOpen)}>{docsOpen ? c.hideDocs : c.docs}</Button></div></div>
-              <div className={`invoke-json-layout ${docsOpen ? "invoke-with-reference" : ""}`}><Input.TextArea id="invoke-arguments" aria-label={t("arguments")} aria-invalid={Boolean(issues.length)} aria-describedby={issues.length ? "invoke-validation-summary" : undefined} spellCheck={false} autoComplete="off" value={draft.text} disabled={runningHere} onChange={event=>patch({text:event.target.value,source:"edited",error:null})} onKeyDown={event=>{if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {event.preventDefault();void run()}}}/>{docsOpen && <ArgumentReference schema={selectedTool.input_schema} c={c}/>}</div>
+              <div className={`invoke-json-layout ${docsOpen ? "invoke-with-reference" : ""}`}><Input.TextArea id="invoke-arguments" aria-label={t("arguments")} aria-invalid={Boolean(issues.length)} aria-describedby={issues.length ? "invoke-validation-summary" : undefined} spellCheck={false} autoComplete="off" value={draft.text} disabled={runningHere} onChange={event=>{setUndo(null);patch({text:event.target.value,source:"edited",error:null})}} onKeyDown={event=>{if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {event.preventDefault();void run()}}}/>{docsOpen && <ArgumentReference schema={selectedTool.input_schema} c={c}/>}</div>
             </>}
             <div className="invoke-editor-footer"><p className="invoke-source-hint"><Info size={14}/><span>{hint}</span></p><Button type="text" aria-expanded={schemaOpen} onClick={()=>setSchemaOpen(!schemaOpen)} icon={schemaOpen ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}>{t("inputSchema")}</Button></div>
             {schemaOpen && <JsonPanel copyLabel={t("copy")} data={selectedTool.input_schema} maxHeight="max-h-64"/>}

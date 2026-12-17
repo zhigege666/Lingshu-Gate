@@ -5,7 +5,7 @@ import type { TFunction } from "@/i18n"
 
 type RecoverySettings = { enabled: boolean; revision: number }
 
-export function TokenRecoverySettings({ t }: { t: TFunction }) {
+export function TokenRecoverySettings({ t, refreshSignal = 0, onBusyChange }: { t: TFunction; refreshSignal?: number; onBusyChange?: (busy: boolean) => void }) {
   const zh = t("uploads") === "项目上传"
   const [settings, setSettings] = useState<RecoverySettings | null>(null)
   const [busy, setBusy] = useState(false)
@@ -15,24 +15,25 @@ export function TokenRecoverySettings({ t }: { t: TFunction }) {
 
   async function load() {
     const request = ++generation.current
-    setBusy(true); setError("")
+    setBusy(true); onBusyChange?.(true); setError("")
     try {
       const result = await oauthRequest<RecoverySettings>("/v1/system-settings/token-recovery")
       if (request === generation.current) setSettings(result)
     } catch (cause) { if (request === generation.current) setError(oauthError(cause, zh)) }
-    finally { if (request === generation.current) setBusy(false) }
+    finally { if (request === generation.current) { setBusy(false); onBusyChange?.(false) } }
   }
   useEffect(() => { void load(); return () => { generation.current++ } }, [])
+  useEffect(() => { if (refreshSignal) void load() }, [refreshSignal])
 
   async function save(enabled: boolean) {
     if (!settings || busy) return
     const request = ++generation.current
-    setBusy(true); setError(""); setNotice("")
+    setBusy(true); onBusyChange?.(true); setError(""); setNotice("")
     try {
       const result = await oauthRequest<RecoverySettings>("/v1/system-settings/token-recovery", { enabled, expected_revision: settings.revision }, "PUT")
       if (request === generation.current) { setSettings(result); setNotice(zh ? "设置已生效。" : "Setting applied.") }
     } catch (cause) { if (request === generation.current) setError(oauthError(cause, zh)) }
-    finally { if (request === generation.current) setBusy(false) }
+    finally { if (request === generation.current) { setBusy(false); onBusyChange?.(false) } }
   }
 
   return <div className="flex min-w-0 flex-col gap-3" aria-busy={busy}>

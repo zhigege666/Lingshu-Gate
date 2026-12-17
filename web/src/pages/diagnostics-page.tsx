@@ -1,5 +1,5 @@
 import { usePageRefresh } from "@/components/page-refresh"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { api, type DiagnosticsResponse, type RuntimeEnvironment } from "@/api/client"
 import { PageHeader, PageToolbar } from "@/components/page-shell"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -14,7 +14,7 @@ import { statusBadge, TableEmptyRow } from "@/pages/page-utils"
 
 type DiagnosticsCheck = DiagnosticsResponse["checks"][number]
 
-export function DiagnosticsPage({ diagnostics, t, busy, onRefreshDiagnostics, onRunDiagnostics }: { busy: boolean; onRefreshDiagnostics: () => Promise<void>; diagnostics: DiagnosticsResponse | null; t: TFunction; onRunDiagnostics: () => void }) {
+export function DiagnosticsPage({ diagnostics, loadError, t, busy, onRefreshDiagnostics, onRunDiagnostics }: { busy: boolean; loadError?: string | null; onRefreshDiagnostics: () => Promise<void>; diagnostics: DiagnosticsResponse | null; t: TFunction; onRunDiagnostics: () => void }) {
   const [selectedCheck, setSelectedCheck] = useState<DiagnosticsCheck | null>(null)
   const [query, setQuery] = useState("")
   const checks = diagnostics?.checks || []
@@ -37,10 +37,11 @@ export function DiagnosticsPage({ diagnostics, t, busy, onRefreshDiagnostics, on
       />
       <Card>
         <CardContent className="overflow-x-auto p-3 md:p-4">
-          <Table><TableHeader><TableRow><TableHead>{t("check")}</TableHead><TableHead>{t("status")}</TableHead><TableHead>{t("detail")}</TableHead></TableRow></TableHeader><TableBody>{filteredChecks.length === 0 ? <TableEmptyRow colSpan={3} title={diagnostics ? query.trim() ? t("noMatchingRecords") : t("noData") : t("waiting")} /> : filteredChecks.map((check) => <TableRow key={check.name} className="cursor-pointer" onClick={() => setSelectedCheck(check)}><TableCell className="font-medium"><button type="button" className="text-left underline underline-offset-4" onClick={e => { e.stopPropagation(); setSelectedCheck(check) }}>{check.name}</button></TableCell><TableCell>{statusBadge(check.ok ? "ok" : check.severity, t)}</TableCell><TableCell className="max-w-md truncate text-muted-foreground" title={check.detail}>{check.detail}</TableCell></TableRow>)}</TableBody></Table>
+          {loadError && !diagnostics && <Alert variant="destructive" className="mb-3"><AlertDescription className="flex flex-wrap items-center justify-between gap-2"><span>{loadError}</span><Button size="sm" variant="outline" disabled={busy} onClick={() => void onRefreshDiagnostics()}>{t("retry")}</Button></AlertDescription></Alert>}
+          <Table><TableHeader><TableRow><TableHead>{t("check")}</TableHead><TableHead>{t("status")}</TableHead><TableHead>{t("detail")}</TableHead></TableRow></TableHeader><TableBody>{filteredChecks.length === 0 ? <TableEmptyRow colSpan={3} title={busy && !diagnostics ? t("loadingData") : loadError && !diagnostics ? t("error") : diagnostics ? query.trim() ? t("noMatchingRecords") : t("noData") : t("waiting")} /> : filteredChecks.map((check) => <TableRow key={check.name} className="cursor-pointer" onClick={() => setSelectedCheck(check)}><TableCell className="font-medium"><button type="button" className="text-left underline underline-offset-4" onClick={e => { e.stopPropagation(); setSelectedCheck(check) }}>{check.name}</button></TableCell><TableCell>{statusBadge(check.ok ? "ok" : check.severity, t)}</TableCell><TableCell className="max-w-md truncate text-muted-foreground" title={check.detail}>{check.detail}</TableCell></TableRow>)}</TableBody></Table>
         </CardContent>
       </Card>
-      <RuntimeEnvironmentCard t={t} onRefreshDiagnostics={onRefreshDiagnostics} />
+      <RuntimeEnvironmentCard t={t} busy={busy} onRefreshDiagnostics={onRefreshDiagnostics} />
 
       <Dialog open={selectedCheck !== null} onOpenChange={(open) => { if (!open) setSelectedCheck(null) }}>
         <DialogContent closeLabel={t("close")} className="max-w-2xl">
@@ -55,32 +56,43 @@ export function DiagnosticsPage({ diagnostics, t, busy, onRefreshDiagnostics, on
   )
 }
 
-function RuntimeEnvironmentCard({ t, onRefreshDiagnostics }: { t: TFunction; onRefreshDiagnostics: () => Promise<void> }) {
+function RuntimeEnvironmentCard({ t, busy, onRefreshDiagnostics }: { t: TFunction; busy: boolean; onRefreshDiagnostics: () => Promise<void> }) {
   const [env, setEnv] = useState<RuntimeEnvironment | null>(null)
+  const [envBusy, setEnvBusy] = useState(true)
   const [error, setError] = useState("")
+  const mounted = useRef(true)
+  const generation = useRef(0)
 
   async function refresh() {
+    const id = ++generation.current
+    setEnvBusy(true)
     try {
-      setEnv(await api.runtimeEnvironment())
-      setError("")
+      const next = await api.runtimeEnvironment()
+      if (mounted.current && id === generation.current) { setEnv(next); setError("") }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current && id === generation.current) setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (mounted.current && id === generation.current) setEnvBusy(false)
     }
   }
 
-  usePageRefresh(async () => { await Promise.all([onRefreshDiagnostics(), refresh()]) })
-  useEffect(() => { void refresh() }, [])
+  usePageRefresh(async () => { await Promise.all([onRefreshDiagnostics(), refresh()]) }, busy || envBusy)
+  useEffect(() => {
+    mounted.current = true
+    void refresh()
+    return () => { mounted.current = false; generation.current++ }
+  }, [])
 
   return (
     <Card>
       <CardContent className="flex flex-col gap-3 p-3 md:p-4">
-        {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
+        {error ? <Alert variant="destructive"><AlertDescription className="flex flex-wrap items-center justify-between gap-2"><span>{t("runtimeEnvironment")}: {error}</span><Button size="sm" variant="outline" disabled={envBusy} onClick={() => void refresh()}>{t("retry")}</Button></AlertDescription></Alert> : null}
         <details>
           <summary className="cursor-pointer text-sm font-medium">{t("runtimeEnvironment")}</summary>
           <div className="mt-3 flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm text-muted-foreground">{t("runtimeEnvironmentDesc")}</p>
-              <Button size="sm" variant="secondary" onClick={() => void refresh()}>{t("refresh")}</Button>
+              <Button size="sm" variant="secondary" disabled={envBusy} onClick={() => void refresh()}>{t("refresh")}</Button>
             </div>
             {env ? <>
               <div className="grid gap-2 text-sm md:grid-cols-4">
@@ -105,7 +117,7 @@ function RuntimeEnvironmentCard({ t, onRefreshDiagnostics }: { t: TFunction; onR
                   <Badge variant={env.docker.cli_available ? "success" : "outline"} className="font-mono" title={env.docker.version || ""}>docker: {env.docker.cli_available ? t("available") : t("unavailable")}</Badge>
                 </div>
               </div>
-            </> : !error ? <p className="text-sm text-muted-foreground">{t("waiting")}</p> : null}
+            </> : !error ? <p className="text-sm text-muted-foreground">{envBusy ? t("loadingData") : t("waiting")}</p> : null}
           </div>
         </details>
       </CardContent>

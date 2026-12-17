@@ -43,7 +43,7 @@ export function BuildLogsTable({ logs, filter, onFilterChange, selectedBuildLabe
           <div className="grid gap-2 sm:grid-cols-[minmax(0,220px)_180px_auto]">
             <Input value={keyword} onChange={(event) => { windowNavigation?.onPause(); setKeyword(event.target.value) }} placeholder={zh ? "检索当前日志窗口" : "Search current log window"} aria-label={t("keyword")} />
             <Select value={filter} onValueChange={(value) => { windowNavigation?.onPause(); onFilterChange(value as LogFilter) }}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectTrigger aria-label={t("level")}><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">{t("allLogLevels")}</SelectItem>
                 <SelectItem value="error">{t("errorLogsOnly")}</SelectItem>
@@ -52,7 +52,7 @@ export function BuildLogsTable({ logs, filter, onFilterChange, selectedBuildLabe
                 <SelectItem value="prepare">{t("prepareLogsOnly")}</SelectItem>
               </SelectContent>
             </Select>
-            <Button variant="secondary" onClick={() => { onFilterChange("all"); setKeyword("") }}>{t("clearFilter")}</Button>
+            <Button variant="secondary" disabled={filter === "all" && !keyword.trim()} onClick={() => { onFilterChange("all"); setKeyword("") }}>{t("clearFilter")}</Button>
           </div>
         </div>
       </CardHeader>
@@ -60,13 +60,13 @@ export function BuildLogsTable({ logs, filter, onFilterChange, selectedBuildLabe
         <RemainingList bottomGap={40}>
         {windowNavigation && <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" role="group" aria-label={zh ? "日志窗口导航" : "Log window navigation"}>
           <span>{zh ? "仅载入当前最多 200 条，历史仍保留在服务端" : "At most 200 records loaded; history remains on the server"}{logs.length ? ` · #${logs[0].sequence}–${logs.at(-1)?.sequence}` : ""}</span>
-          <div className="flex gap-2"><Button size="sm" variant="outline" disabled={windowNavigation.busy || !windowNavigation.earlier} onClick={windowNavigation.onEarlier}>{zh ? "更早记录" : "Earlier records"}</Button><Button size="sm" variant="outline" disabled={windowNavigation.busy || !windowNavigation.later} onClick={windowNavigation.onLater}>{zh ? "较新记录" : "Newer records"}</Button><Button size="sm" variant="outline" disabled={windowNavigation.busy} onClick={windowNavigation.onLatest}>{zh ? "回到最新" : "Latest records"}</Button>{live && <Button size="sm" variant="outline" onClick={windowNavigation.onPause}>{zh ? "暂停跟随" : "Pause following"}</Button>}</div>
+          <div className="flex gap-2"><Button size="sm" variant="outline" disabled={windowNavigation.busy || !windowNavigation.earlier} onClick={windowNavigation.onEarlier}>{zh ? "更早记录" : "Earlier records"}</Button><Button size="sm" variant="outline" disabled={windowNavigation.busy || !windowNavigation.later} onClick={windowNavigation.onLater}>{zh ? "较新记录" : "Newer records"}</Button><Button size="sm" variant="outline" disabled={windowNavigation.busy} onClick={windowNavigation.onLatest}>{zh ? "回到最新" : "Latest records"}</Button>{live && windowNavigation.following && <Button size="sm" variant="outline" onClick={windowNavigation.onPause}>{zh ? "暂停跟随" : "Pause following"}</Button>}</div>
         </div>}
 
         <ListViewport viewport={viewport} label={t("logRows")} actions={false}>
         <Table>
           <TableHeader><TableRow><TableHead>#</TableHead><TableHead>{t("level")}</TableHead><TableHead>{t("type")}</TableHead><TableHead>{t("description")}</TableHead><TableHead>ms</TableHead></TableRow></TableHeader>
-          <TableBody>{visibleLogs.length === 0 ? <TableEmptyRow colSpan={5} title={t("noData")} /> : paging.items.map((log) => <TableRow key={log.id}><TableCell>{log.sequence}</TableCell><TableCell><StatusBadge value={log.level} t={t} /></TableCell><TableCell><code>{log.phase}</code><div className="text-xs text-muted-foreground">{log.command?.join(" ") || "-"}</div></TableCell><TableCell className="max-w-xl whitespace-pre-wrap text-xs">{log.message}</TableCell><TableCell>{log.duration_ms ?? "-"}</TableCell></TableRow>)}</TableBody>
+          <TableBody>{visibleLogs.length === 0 ? <TableEmptyRow colSpan={5} title={t(keyword.trim() || filter !== "all" ? "noMatchingRecords" : "noData")} /> : paging.items.map((log) => <TableRow key={log.id}><TableCell>{log.sequence}</TableCell><TableCell><StatusBadge value={log.level} t={t} /></TableCell><TableCell><code>{log.phase}</code><div className="text-xs text-muted-foreground">{log.command?.join(" ") || "-"}</div></TableCell><TableCell className="max-w-xl whitespace-pre-wrap text-xs">{log.message}</TableCell><TableCell>{log.duration_ms ?? "-"}</TableCell></TableRow>)}</TableBody>
         </Table>
         </ListViewport>
         <ListPagination paging={{ ...paging, setPage: page => { windowNavigation?.onPause(); paging.setPage(page) } }} t={t} />

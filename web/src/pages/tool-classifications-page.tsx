@@ -5,8 +5,9 @@ import { useRemainingViewport } from "@/components/use-remaining-viewport"
 import { ListPagination, ListViewport, useListPage } from "@/components/list-pagination"
 import { usePageRefresh } from "@/components/page-refresh"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { BadgeCheck, CheckCheck, ListChecks, ScanSearch } from "lucide-react"
+import { CheckCheck, ListChecks, ScanSearch } from "lucide-react"
 import { api, type ToolClassification } from "@/api/client"
+import { ActionMenu, ActionMenuItem } from "@/components/action-menu"
 import { useConfirm } from "@/components/confirm-dialog"
 import { FormDialog } from "@/components/form-dialog"
 import { useDraftCloseGuard } from "@/components/use-draft-close-guard"
@@ -72,6 +73,7 @@ const copy = {
     destructive: "会改变系统状态",
     idempotent: "可安全重试",
     saveDecision: "保存人工判断",
+    saveAndPublish: "保存并发布",
     allServers: "全部 MCP 服务",
     allStatuses: "全部状态",
     search: "搜索来源或工具",
@@ -141,6 +143,7 @@ const copy = {
     destructive: "Changes system state",
     idempotent: "Safe to retry",
     saveDecision: "Save decision",
+    saveAndPublish: "Save & publish",
     allServers: "All MCP services",
     allStatuses: "All statuses",
     search: "Search source or tool",
@@ -202,7 +205,9 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
   const [message, setMessage] = useState<string | null>(null)
   const { confirm, confirmDialog } = useConfirm(t)
   const submitting = useRef(false)
+  const requestGen = useRef(0)
   const reviewTrigger = useRef<HTMLButtonElement | null>(null)
+  const batchTrigger = useRef<HTMLButtonElement | null>(null)
   const closeBatch = useDraftCloseGuard({
     dirty: batchOpen && (batchAccess !== "read" || batchNote !== ""), pending: busy, locale, confirm,
     onClose: () => { setBatchOpen(false); setBatchItems([]); setFormError(null) },
@@ -262,33 +267,38 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
   useEffect(() => { void load() }, [])
 
   async function load() {
+    const gen = ++requestGen.current
     setBusy(true)
     setError(null)
     try {
       const classificationResult = await api.toolClassifications()
+      if (gen !== requestGen.current) return
       setItems(classificationResult.classifications)
       setSelectedIds((current) => current.filter((id) => classificationResult.classifications.some((item) => item.id === id && canReviewClassification(item))))
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (gen === requestGen.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      if (gen === requestGen.current) setBusy(false)
     }
   }
 
   async function analyze() {
     if (readOnlyView || busy) return
+    const gen = ++requestGen.current
     setBusy(true)
     setError(null)
     try {
       const result = await api.analyzeToolClassifications({
         server_id: serverFilter === "__all" ? null : serverFilter,
       })
+      if (gen !== requestGen.current) return
       setItems(result.classifications)
+      setSelectedIds((current) => current.filter((id) => result.classifications.some((item) => item.id === id)))
       setMessage(c.analyzeRules)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (gen === requestGen.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      if (gen === requestGen.current) setBusy(false)
     }
   }
 
@@ -305,16 +315,46 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
     setReviewInitial(JSON.stringify({ access: nextAccess, destructive: item.destructive, idempotent: item.idempotent, note: "" }))
   }
 
-  async function saveReview() {
+  async function saveReview(publishNow = false) {
     if (!editing || busy || submitting.current || access === "unknown") return
     const target = editing
     const payload = { access, destructive, idempotent, note }
     submitting.current = true
+    if (publishNow) {
+      const confirmed = await confirm({
+        title: `${c.saveAndPublish}: ${target.tool_name}`,
+        description: c.publishConfirm,
+        details: <ul className="space-y-2 text-sm"><li><strong>{target.tool_name}</strong> · {target.server_id} · {access === "write" ? c.writeAccess : c.readAccess}{destructive ? ` · ${c.destructive}` : ""}</li></ul>,
+      })
+      if (!confirmed) {
+        submitting.current = false
+        return
+      }
+    }
     setBusy(true)
     setFormError(null)
     try {
       await api.updateToolClassification(target.server_id, target.tool_id, payload)
-      setMessage(`${t("saved")}: ${target.tool_id}`)
+      if (publishNow) {
+        try {
+          const pubResp = await api.publishToolClassifications({ server_id: target.server_id, tool_ids: [target.tool_id] })
+          const ok = pubResp.classifications.some(item => item.server_id === target.server_id && item.tool_id === target.tool_id && item.status === "published" && item.effective_access === access)
+          if (!ok) {
+            setEditing(null)
+            await load()
+            setError(locale === "zh-CN" ? `已保存 ${target.tool_id}（待发布），但发布确认未能完成，请在列表核对后手动发布。` : `Saved ${target.tool_id} (pending publish), but publish confirmation failed. Review and publish from the list.`)
+            return
+          }
+          setMessage(`${c.published}: ${target.tool_id}`)
+        } catch (pubErr) {
+          setEditing(null)
+          await load()
+          setError(`${locale === "zh-CN" ? `已保存 ${target.tool_id}（待发布），但发布失败：` : `Saved ${target.tool_id} (pending publish), but publish failed: `}${pubErr instanceof Error ? pubErr.message : String(pubErr)}`)
+          return
+        }
+      } else {
+        setMessage(`${t("saved")}: ${target.tool_id}`)
+      }
       setEditing(null)
       await load()
     } catch (err) {
@@ -575,7 +615,7 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
           {!readOnlyView && <Button variant="outline" onClick={() => void analyze()} disabled={busy}><ScanSearch />{c.analyzeRules}</Button>}
         </>}
       />
-      {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+      {error && <Alert variant="destructive" role="alert"><AlertDescription className="flex flex-wrap items-center justify-between gap-2"><span>{error}</span><Button size="sm" variant="outline" disabled={busy} onClick={() => void load()}>{t("retry")}</Button></AlertDescription></Alert>}
       <Card className="tool-review-card">
         <div className="tool-review-content flex flex-col gap-3 p-3 md:p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -589,6 +629,7 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
                 <button
                   key={key}
                   type="button"
+                  aria-pressed={statusFilter === key}
                   onClick={() => setStatusFilter(current => current === key ? "__all" : key)}
                   className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 transition-colors ${statusFilter === key ? "border-primary/40 bg-primary/10 text-foreground" : "border-border/70 bg-muted/30 text-muted-foreground hover:text-foreground"}`}
                 >
@@ -614,10 +655,12 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
               <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])} disabled={busy}>{c.clearSelection}</Button>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button className="shrink-0" variant="outline" onClick={openBatchReview} disabled={busy}><ListChecks />{c.batchClassify} ({selectedItems.length})</Button>
-              <Button className="shrink-0" variant="secondary" onClick={() => void confirmSelected()} disabled={busy || confirmableSelectedItems.length === 0}><BadgeCheck />{c.confirmSelected} ({confirmableSelectedItems.length})</Button>
+              <Button ref={batchTrigger} className="shrink-0" variant="outline" onClick={openBatchReview} disabled={busy}><ListChecks />{c.batchClassify} ({selectedItems.length})</Button>
               <Button className="shrink-0" onClick={() => void confirmSelected(true)} disabled={busy || confirmableSelectedItems.length === 0}><CheckCheck />{c.reviewPublish} ({confirmableSelectedItems.length})</Button>
-              <Button className="shrink-0" variant="outline" onClick={() => void publish()} disabled={busy || publishableSelectedItems.length === 0}><CheckCheck />{c.publishSelected} ({publishableSelectedItems.length})</Button>
+              <ActionMenu label={locale === "zh-CN" ? "分步操作" : "Step actions"}>
+                <ActionMenuItem onClick={() => void confirmSelected()} disabled={busy || confirmableSelectedItems.length === 0}>{c.confirmSelected} ({confirmableSelectedItems.length})</ActionMenuItem>
+                <ActionMenuItem onClick={() => void publish()} disabled={busy || publishableSelectedItems.length === 0}>{c.publishSelected} ({publishableSelectedItems.length})</ActionMenuItem>
+              </ActionMenu>
             </div>
           </div>}
           <ListViewport viewport={paging.viewport} label={c.tool}>
@@ -646,6 +689,10 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
       </Card>
 
       <FormDialog dirty={batchAccess !== "read" || batchNote !== ""} open={batchOpen} onClose={() => void closeBatch()}
+        onCloseAutoFocus={event => {
+          const target = batchTrigger.current
+          if (target?.isConnected && !target.disabled) { event.preventDefault(); target.focus() }
+        }}
         title={`${c.batchClassify} (${batchItems.length})`} description={c.batchDescription}
         closeLabel={t("cancel")} pending={busy} className="max-w-lg" error={formError}
         footer={<><Button variant="outline" onClick={() => void closeBatch()} disabled={busy}>{t("cancel")}</Button><Button onClick={() => void applyBatchReview()} disabled={busy || batchItems.length === 0}>{busy ? c.saving : `${c.applyBatch} (${batchItems.length})`}</Button></>}>
@@ -656,13 +703,16 @@ export function ToolClassificationsPage({ locale, t }: { locale: Locale; t: TFun
       </FormDialog>
 
       <FormDialog dirty={JSON.stringify({ access, destructive, idempotent, note }) !== reviewInitial} open={editing !== null} onClose={() => void closeReview()}
-        onCloseAutoFocus={event => { event.preventDefault(); reviewTrigger.current?.focus() }}
+        onCloseAutoFocus={event => {
+          const target = reviewTrigger.current
+          if (target?.isConnected && !target.disabled) { event.preventDefault(); target.focus() }
+        }}
         title={c.edit} description={editing ? `${sourceDisplayName(editing, locale)} · ${editing.tool_id}` : ""}
         closeLabel={t("cancel")} pending={busy} className="max-w-3xl" error={formError}
-        footer={<><Button variant="outline" onClick={() => void closeReview()} disabled={busy}>{t("cancel")}</Button><Button onClick={() => void saveReview()} disabled={busy || access === "unknown"}>{busy ? c.saving : c.saveDecision}</Button></>}>
+        footer={<><Button variant="outline" onClick={() => void closeReview()} disabled={busy}>{t("cancel")}</Button><Button variant="secondary" onClick={() => void saveReview(false)} disabled={busy || access === "unknown"}>{busy ? c.saving : c.saveDecision}</Button><Button onClick={() => void saveReview(true)} disabled={busy || access === "unknown"}>{busy ? c.saving : c.saveAndPublish}</Button></>}>
         <div className="gate-form-fields">
           {editing && <div><div className="flex flex-wrap items-center gap-2"><span className="font-medium">{editing.tool_name}</span><SourceBadge registrySource={editing.registry_source} locale={locale} labels={c} /></div><p className="mt-1 break-all font-mono text-xs text-muted-foreground">{editing.server_id}/{editing.tool_id}</p></div>}
-          <div className="gate-form-row"><Label className="gate-form-label" htmlFor="classification-review-access">{c.effective}</Label><div className="gate-form-control"><FilterRadio id="classification-review-access" label={c.effective} hideLabel value={access} disabled={busy} onChange={value => setAccess(value as typeof access)} options={[{ value: "read", label: c.readAccess }, { value: "write", label: c.writeAccess }, { value: "unknown", label: c.unknown }]} /></div></div>
+          <div className="gate-form-row"><Label className="gate-form-label" htmlFor="classification-review-access">{c.effective}</Label><div className="gate-form-control"><FilterRadio id="classification-review-access" label={c.effective} hideLabel value={access} disabled={busy} onChange={value => setAccess(value as typeof access)} options={[{ value: "read", label: c.readAccess }, { value: "write", label: c.writeAccess }, { value: "unknown", label: c.unknown }]} aria-describedby={access === "unknown" ? "classification-review-access-hint" : undefined} />{access === "unknown" && <p id="classification-review-access-hint" className="gate-form-help">{locale === "zh-CN" ? "请选择只读或读写后再保存。" : "Select Read or Read & write before saving."}</p>}</div></div>
           <div className="gate-form-row"><Label className="gate-form-label" htmlFor="classification-destructive">{c.destructive}</Label><div className="gate-form-control min-h-[var(--control-height)] items-center"><Switch id="classification-destructive" disabled={busy} checked={destructive} onCheckedChange={setDestructive} /></div></div>
           <div className="gate-form-row"><Label className="gate-form-label" htmlFor="classification-idempotent">{c.idempotent}</Label><div className="gate-form-control min-h-[var(--control-height)] items-center"><Switch id="classification-idempotent" disabled={busy} checked={idempotent} onCheckedChange={setIdempotent} /></div></div>
           <div className="gate-form-row"><Label className="gate-form-label" htmlFor="classification-review-note">{c.note}</Label><div className="gate-form-control"><Textarea id="classification-review-note" className="min-h-28" disabled={busy} value={note} onChange={(event) => setNote(event.target.value)} /></div></div>

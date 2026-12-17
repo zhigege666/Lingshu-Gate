@@ -27,16 +27,18 @@ export function MyAuthorizationsPage({ locale, t, initialKind = "all" }: { local
   const workspace = useRemainingViewport()
   const [tokens, setTokens] = useState<PersonalToken[]>([]), [builtin, setBuiltin] = useState<OAuthGrant[]>([]), [external, setExternal] = useState<Grant[]>([])
   const [externalSnapshot, setExternalSnapshot] = useState<GrantList | null>(null)
-  const [errors, setErrors] = useState<Partial<Record<Kind, string>>>({}), [busy, setBusy] = useState(false)
+  const [errors, setErrors] = useState<Partial<Record<Kind, string>>>({}), [actionError, setActionError] = useState<string | null>(null), [busy, setBusy] = useState(false)
   const returnFocusState = busy ? "pending" : Object.keys(errors).length ? "error" : "ready"
   const [kind, setKind] = useState<Kind | "all">(initialKind), [state, setState] = useState("active"), [purpose, setPurpose] = useState("all"), [query, setQuery] = useState("")
   const [tokenTarget, setTokenTarget] = useState<PersonalToken | null>(null), [creating, setCreating] = useState(false)
   const [oauthAction, setOauthAction] = useState<OAuthGrantAction>(), [externalAction, setExternalAction] = useState<{ grant?: Grant; action: "edit" | "revoke"; nonce: number }>()
+  const [externalModalOpen, setExternalModalOpen] = useState(false)
   const [details, setDetails] = useState<AuthorizationRow | null>(null), [guide, setGuide] = useState(false)
   const [discoveryTarget, setDiscoveryTarget] = useState<AuthorizationRow | null>(null)
+  const createTrigger = useRef<HTMLButtonElement | null>(null)
   const discoveryTrigger = useRef<HTMLElement | null>(null), discoveryFocusPending = useRef(false)
   const discoveryReturnScope = useRef<HTMLElement | null>(null)
-  const generation = useRef(0), serial = useRef(0)
+  const generation = useRef(0), serial = useRef(0), revoking = useRef(false)
   const { confirm, confirmDialog } = useConfirm(t)
   const kindLabel = (value: Kind) => ({ api: zh ? "API 令牌" : "API token", builtin: "Gate OAuth", external: zh ? "外部 OAuth" : "External OAuth" })[value]
   const stateLabel = (value: string) => ({ active: zh ? "有效" : "Active", revoked: zh ? "已撤销" : "Revoked", expired: zh ? "已过期" : "Expired", disabled: zh ? "已关闭" : "Disabled" })[value] || value
@@ -63,7 +65,7 @@ export function MyAuthorizationsPage({ locale, t, initialKind = "all" }: { local
   useEffect(() => {
     if (!busy && !discoveryTarget && discoveryFocusPending.current) restoreDiscoveryFocus()
   }, [busy, discoveryTarget, restoreDiscoveryFocus])
-  usePageRefresh(load, busy || Boolean(tokenTarget) || creating || Boolean(details) || Boolean(discoveryTarget))
+  usePageRefresh(load, busy || Boolean(tokenTarget) || creating || Boolean(details) || Boolean(discoveryTarget) || guide || externalModalOpen)
   const rows = useMemo(() => authorizationRows(tokens, builtin, external, zh), [tokens, builtin, external, zh])
   const filtered = rows.filter(row => (kind === "all" || row.kind === kind) && (state === "all" || row.status === state) && (purpose === "all" || row.purpose === purpose) && `${row.name} ${row.id} ${row.identifier}`.toLowerCase().includes(query.trim().toLowerCase()))
   const paging = useListPage(filtered, JSON.stringify([kind, state, purpose, query]), 15)
@@ -78,10 +80,27 @@ export function MyAuthorizationsPage({ locale, t, initialKind = "all" }: { local
     if (action === "view") { setDetails(row); return }
     if (row.kind === "external") { setExternalAction({ grant: row.source as Grant, action, nonce: ++serial.current }); return }
     if (action === "edit") setTokenTarget(row.source as PersonalToken)
-    else void (async () => { if (!(await confirm({ title: zh ? "撤销授权？" : "Revoke authorization?", description: `${row.name} · ${row.identifier}`, destructive: true }))) return; setBusy(true); try { await api.revokePersonalToken(row.id); await load() } catch (cause) { setErrors(current => ({ ...current, api: String(cause) })) } finally { setBusy(false) } })()
+    else void (async () => {
+      if (revoking.current || busy) return
+      revoking.current = true
+      const actionGen = ++generation.current
+      try {
+        if (!(await confirm({ title: zh ? "撤销授权？" : "Revoke authorization?", description: `${row.name} · ${row.identifier}`, destructive: true }))) return
+        if (actionGen !== generation.current) return
+        setBusy(true); setActionError(null)
+        await api.revokePersonalToken(row.id)
+        if (actionGen === generation.current) await load()
+      } catch (cause) {
+        if (actionGen === generation.current) setActionError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        revoking.current = false
+        if (actionGen === generation.current) setBusy(false)
+      }
+    })()
   }
   return <div className="my-authorizations-page" ref={workspace} data-authorization-page>
-    <PageHeader title={zh ? "我的授权" : "My authorizations"} closeLabel={t("close")} helpLabel={t("pageHelp")} helpContent={<p>{zh ? "API 令牌可否再次回显取决于系统设置与创建时间；OAuth 从客户端发起。本地和远程 MCP 在同一处授权。跟随账号的旧令牌仅可访问本地 MCP，使用远程服务需改为独立范围。持续授权在当前权限及 OAuth scope 内纳入后续已发布工具。" : "API token recovery depends on system settings and creation time. Start OAuth from the client. Local and remote MCPs share this editor. Older account-based tokens only cover local MCPs. Switch to independent scope to grant remote access. Continuous authorization includes future published tools within account permissions and OAuth scopes."}</p>} actions={<><McpClientSettingsDialog locale={locale} t={t} /><Dropdown menu={{ items: [{ key: "api", label: zh ? "创建 API 令牌" : "Create API token" }, { key: "oauth", label: zh ? "OAuth 接入说明" : "OAuth connection guide" }, { key: "external", label: zh ? "配置外部身份授权" : "Configure external authorization" }], onClick: ({ key }) => { if (key === "api") setCreating(true); else if (key === "oauth") setGuide(true); else setExternalAction({ action: "edit", nonce: ++serial.current }) } }}><Button type="primary" data-authorization-create disabled={busy}>{zh ? "新增授权" : "New authorization"}</Button></Dropdown></>} />
+    <PageHeader title={zh ? "我的授权" : "My authorizations"} closeLabel={t("close")} helpLabel={t("pageHelp")} helpContent={<p>{zh ? "API 令牌可否再次回显取决于系统设置与创建时间；OAuth 从客户端发起。本地和远程 MCP 在同一处授权。跟随账号的旧令牌仅可访问本地 MCP，使用远程服务需改为独立范围。持续授权在当前权限及 OAuth scope 内纳入后续已发布工具。" : "API token recovery depends on system settings and creation time. Start OAuth from the client. Local and remote MCPs share this editor. Older account-based tokens only cover local MCPs. Switch to independent scope to grant remote access. Continuous authorization includes future published tools within account permissions and OAuth scopes."}</p>} actions={<><McpClientSettingsDialog locale={locale} t={t} /><Dropdown menu={{ items: [{ key: "api", label: zh ? "创建 API 令牌" : "Create API token" }, { key: "oauth", label: zh ? "OAuth 接入说明" : "OAuth connection guide" }, { key: "external", label: zh ? "配置外部身份授权" : "Configure external authorization", disabled: Boolean(errors.external) }], onClick: ({ key }) => { if (key === "api") setCreating(true); else if (key === "oauth") setGuide(true); else setExternalAction({ action: "edit", nonce: ++serial.current }) } }}><Button ref={createTrigger} type="primary" data-authorization-create disabled={busy}>{zh ? "新增授权" : "New authorization"}</Button></Dropdown></>} />
+    {actionError && <Alert type="error" showIcon closable title={actionError} onClose={() => setActionError(null)} />}
     {Object.entries(errors).map(([source, message]) => <Alert key={source} type="error" title={`${kindLabel(source as Kind)} ${zh ? "读取失败" : "load failed"}`} description={message} action={<Button data-authorization-retry disabled={busy} onClick={() => void load()}>{t("retry")}</Button>} />)}
     <div className="authorization-toolbar">
       <Input.Search aria-label={zh ? "搜索授权" : "Search authorizations"} placeholder={zh ? "搜索名称、客户端或 ID" : "Search name, client or ID"} allowClear value={query} onChange={event => setQuery(event.target.value)} />
@@ -91,7 +110,7 @@ export function MyAuthorizationsPage({ locale, t, initialKind = "all" }: { local
       <Button disabled={!hasFilters} onClick={resetFilters}>{t("resetFilters")}</Button>
     </div>
     {Object.keys(errors).length > 0 && <span role="status">{zh ? `已加载 ${rows.length} 条` : `${rows.length} loaded`}</span>}
-    <Table<AuthorizationRow> rowKey="key" size="small" dataSource={filtered} loading={busy} scroll={{ x: 1150, y: "100%" }} locale={{ emptyText: busy ? t("loadingData") : Object.keys(errors).length ? zh ? "部分授权读取失败，请重试。" : "Some authorizations could not be loaded. Retry to complete the list." : t("noMatchingRecords") }} pagination={{ current: paging.page, onChange: paging.setPage, pageSize: 15, hideOnSinglePage: true, showSizeChanger: false, showTotal: total => Object.keys(errors).length ? zh ? `已加载 ${rows.length} 条 · 匹配 ${total} 条` : `${rows.length} loaded · ${total} matches` : zh ? `共 ${total} 条` : `${total} total` }} columns={[
+    <Table<AuthorizationRow> rowKey="key" size="small" dataSource={filtered} loading={busy} scroll={{ x: 1150, y: "100%" }} locale={{ emptyText: busy ? t("loadingData") : Object.keys(errors).length ? zh ? "部分授权读取失败，请重试。" : "Some authorizations could not be loaded. Retry to complete the list." : <div className="flex flex-col items-center gap-2 py-2"><span>{t("noMatchingRecords")}</span>{hasFilters ? <Button size="small" onClick={resetFilters}>{t("resetFilters")}</Button> : <Button size="small" type="primary" onClick={() => setCreating(true)}>{zh ? "创建 API 令牌" : "Create API token"}</Button>}</div> }} pagination={{ current: paging.page, onChange: paging.setPage, pageSize: 15, hideOnSinglePage: true, showSizeChanger: false, showTotal: total => Object.keys(errors).length ? zh ? `已加载 ${rows.length} 条 · 匹配 ${total} 条` : `${rows.length} loaded · ${total} matches` : zh ? `共 ${total} 条` : `${total} total` }} columns={[
       { title: zh ? "授权名称" : "Authorization name", render: (_, row) => <><Button type="link" onClick={() => act(row, "view")}>{row.name}</Button><div className="text-xs text-muted-foreground">{row.identifier}</div></> },
       { title: zh ? "授权方式" : "Type", render: (_, row) => <>{kindLabel(row.kind)}{row.purpose === "management" && <Tag>{zh ? "管理" : "Management"}</Tag>}</> },
       { title: zh ? "访问范围" : "Access scope", dataIndex: "scope" },
@@ -109,9 +128,12 @@ export function MyAuthorizationsPage({ locale, t, initialKind = "all" }: { local
       event.preventDefault(); discoveryFocusPending.current = true; restoreDiscoveryFocus()
     }} />
     <PageRefreshContext.Provider value={null}><BuiltinOAuthGrants returnFocusState={returnFocusState} embedded locale={locale} t={t} action={oauthAction} onChanged={() => void load()} />
-    <ExternalIdentityGrants returnFocusState={returnFocusState} embedded snapshot={externalSnapshot} locale={locale} t={t} action={externalAction} onChanged={() => void load()} /></PageRefreshContext.Provider>
+    <ExternalIdentityGrants returnFocusState={returnFocusState} embedded snapshot={externalSnapshot} locale={locale} t={t} action={externalAction} onDialogOpenChange={setExternalModalOpen} onChanged={() => void load()} /></PageRefreshContext.Provider>
     <FormDialog open={Boolean(details)} title={zh ? "授权详情" : "Authorization details"} closeLabel={t("close")} onClose={() => setDetails(null)} footer={<Button onClick={() => setDetails(null)}>{t("close")}</Button>}>{details && <div className="space-y-3"><p>{details.name} · {kindLabel(details.kind)}</p><Input readOnly aria-label="ID" value={details.id} /><p>{details.scope}</p>{details.kind === "api" && <><TokenScopeSummary scopes={(details.source as PersonalToken).scopes} locale={locale} /><p>{zh ? "最近使用" : "Last used"}: {(details.source as PersonalToken).last_used_at ? formatDateTime((details.source as PersonalToken).last_used_at!) : zh ? "未提供" : "Not provided"}</p><McpClientSettingsDialog locale={locale} t={t} tokenId={details.id} /></>}</div>}</FormDialog>
-    <FormDialog open={guide} title={zh ? "OAuth 接入说明" : "OAuth connection guide"} closeLabel={t("close")} onClose={() => setGuide(false)} footer={<Button onClick={() => setGuide(false)}>{t("close")}</Button>}><p>{zh ? "在 MCP 客户端添加 Gate 的 MCP 接入地址，选择 OAuth 并在浏览器中完成本人授权。" : "Add the Gate MCP endpoint in your MCP client, select OAuth, then complete authorization in your browser."}</p><McpClientSettingsDialog locale={locale} t={t} /></FormDialog>
+    <FormDialog open={guide} title={zh ? "OAuth 接入说明" : "OAuth connection guide"} closeLabel={t("close")} onClose={() => setGuide(false)} onCloseAutoFocus={event => {
+      const target = createTrigger.current
+      if (target?.isConnected && !target.disabled) { event.preventDefault(); target.focus() }
+    }} footer={<Button onClick={() => setGuide(false)}>{t("close")}</Button>}><p>{zh ? "在 MCP 客户端添加 Gate 的 MCP 接入地址，选择 OAuth 并在浏览器中完成本人授权。" : "Add the Gate MCP endpoint in your MCP client, select OAuth, then complete authorization in your browser."}</p><McpClientSettingsDialog locale={locale} t={t} /></FormDialog>
     {confirmDialog}
   </div>
 }

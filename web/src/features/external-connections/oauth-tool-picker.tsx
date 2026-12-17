@@ -10,7 +10,7 @@ import { OAuthServiceIdentity, OAuthToolIdentity } from "./oauth-tool-identity"
 /** Consent and grant reduction share a bounded searchable scope list.
  * Callers own authorization, snapshot freshness, mutation and confirmations.
  */
-export function OAuthToolPicker({ tools, selected, onChange, zh, disabled = false, readOnly = false, fillViewport = false, bulkActions = false, compact = false, eligibleTools = tools, quickAction }: { tools: OAuthTool[]; selected: string[]; onChange: (ids: string[]) => void; zh: boolean; disabled?: boolean; readOnly?: boolean; fillViewport?: boolean; bulkActions?: boolean; compact?: boolean; eligibleTools?: OAuthTool[] | null; quickAction?: ReactNode }) {
+export function OAuthToolPicker({ tools, selected, onChange, zh, disabled = false, readOnly = false, fillViewport = false, bulkActions = false, compact = false, eligibleTools = tools, quickAction, focusServer }: { tools: OAuthTool[]; selected: string[]; onChange: (ids: string[]) => void; zh: boolean; disabled?: boolean; readOnly?: boolean; fillViewport?: boolean; bulkActions?: boolean; compact?: boolean; eligibleTools?: OAuthTool[] | null; quickAction?: ReactNode; focusServer?: { serverId: string; nonce: number } | null }) {
   const [query, setQuery] = useState("")
   const [server, setServer] = useState("")
   const [access, setAccess] = useState("")
@@ -20,6 +20,10 @@ export function OAuthToolPicker({ tools, selected, onChange, zh, disabled = fals
   const quickSelectionId = useId()
   // A refreshed snapshot never re-applies an earlier bulk choice to new tools.
   useEffect(() => { setMode("custom") }, [eligibleTools])
+  useEffect(() => {
+    if (!focusServer?.serverId) return
+    setServer(focusServer.serverId); setQuery(""); setAccess(""); setPage(1)
+  }, [focusServer?.nonce])
   const filtered = useMemo(() => toolFilter(tools, query, server, access), [tools, query, server, access])
   const servers = useMemo(() => {
     const names = new Map<string, OAuthTool>()

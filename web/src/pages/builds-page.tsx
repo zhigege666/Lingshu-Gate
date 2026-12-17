@@ -20,6 +20,8 @@ import { BuildRecordsTable } from "@/components/builds/build-records-table"
 import { BuildTimelineCard } from "@/components/builds/build-timeline-card"
 import { DeploymentRecordsTable } from "@/components/builds/deployment-records-table"
 import { useConfirm } from "@/components/confirm-dialog"
+import { FormDialog } from "@/components/form-dialog"
+import { useDraftCloseGuard } from "@/components/use-draft-close-guard"
 import { JsonPanel } from "@/components/json-panel"
 import { FilterRadio } from "@/components/filter-radio"
 import { FieldLabel } from "@/components/field-help"
@@ -30,7 +32,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Toaster, type ToastState, type ToastTone } from "@/components/ui/toast"
 import { Input } from "@/components/ui/input"
 import { localizeStatus, type TFunction } from "@/i18n"
@@ -41,6 +43,16 @@ const ACTIVE_BUILD_STATUSES = new Set(["queued", "running", "cancel_requested"])
 const STOP_REQUESTABLE_BUILD_STATUSES = new Set(["queued", "running"])
 const MANUAL_RUNTIME_REQUIRED = new Set(["unknown", "ambiguous", "docker"])
 type WorkspaceSection = "workspace" | "builds" | "deployments" | "logs"
+type QuickDeployState = {
+  build: BuildRecord
+  draft: DeliveryDraft | null
+  loading: boolean
+  error: string | null
+  serverId: string
+  overwrite: boolean
+  start: boolean
+  baseline: string
+}
 
 export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBuildId?: string }) {
   const fieldId = useId()
@@ -73,6 +85,7 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
   const [preflight, setPreflight] = useState<BuildPreflightResult | null>(null)
   const [plan, setPlan] = useState<BuildPlan | null>(null)
   const [detailDialog, setDetailDialog] = useState<{ title: string; body: string } | null>(null)
+  const [quickDeploy, setQuickDeploy] = useState<QuickDeployState | null>(null)
   const [toast, setToast] = useState<ToastState>(null)
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -80,9 +93,15 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
   const [logFilter, setLogFilter] = useState<LogFilter>("all")
   const [liveTail, setLiveTail] = useState(false)
   const { confirm, confirmDialog } = useConfirm(t)
+  const zh = t("uploads") === "项目上传"
   const mounted = useRef(true)
   const refreshRequest = useRef(0)
   const logRequest = useRef(0)
+  const actionPending = useRef(false)
+  const draftRequest = useRef(0)
+  const quickDeployRequest = useRef(0)
+  const followLogsRef = useRef(followLogs)
+  followLogsRef.current = followLogs
   const selectionRevision = useRef(0)
   const analysisRequest = useRef(0)
   const appliedRouteBuild = useRef<string | null>(null)
@@ -122,20 +141,27 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
     serverId !== (deliveryDraft.server_id || "") || deployStart !== deliveryDraft.start || deployOverwrite !== deliveryDraft.overwrite
     || projectRoot !== (deliveryDraft.project_root || ".") || runtimeOverride !== (deliveryDraft.runtime_override || "auto")
     || JSON.stringify(packageManagerOverride) !== JSON.stringify(deliveryDraft.package_manager_override || null)))
+  const quickDeployDirty = Boolean(quickDeploy?.draft && JSON.stringify({ serverId: quickDeploy.serverId, overwrite: quickDeploy.overwrite, start: quickDeploy.start }) !== quickDeploy.baseline)
+  const closeQuickDeploy = useDraftCloseGuard({ dirty: quickDeployDirty, pending: busy, locale: zh ? "zh-CN" : "en-US", confirm, onClose: () => { quickDeployRequest.current += 1; setQuickDeploy(null) } })
   useEffect(() => registerExit?.({ dirty: settingsDirty, pending: busy }), [registerExit, settingsDirty, busy])
 
 
-  useEffect(() => { mounted.current = true; void refresh(initialBuildId); return () => { mounted.current = false; refreshRequest.current += 1; logRequest.current += 1 } }, [])
-  usePageRefresh(() => refresh(), loading || busy)
-  useEffect(() => {
-    let active = true
-    const uploadOwner = selectedUploadId
+  useEffect(() => { mounted.current = true; void refresh(initialBuildId); return () => { mounted.current = false; refreshRequest.current += 1; logRequest.current += 1; quickDeployRequest.current += 1 } }, [])
+  usePageRefresh(() => refresh(), loading || busy || quickDeploy !== null)
+  function loadDeliveryDraft(uploadId: string) {
+    const requestId = ++draftRequest.current
     setDeliveryDraft(null); setDraftError(null)
-    if (selectedUploadId) void buildApi.deliveryDraft(selectedUploadId).then(draft => {
-      if (!active || selectedUploadRef.current !== uploadOwner) return
+    if (!uploadId) return
+    void buildApi.deliveryDraft(uploadId).then(draft => {
+      if (!mounted.current || requestId !== draftRequest.current || selectedUploadRef.current !== uploadId) return
       adoptDeliveryDraft(draft)
-    }).catch(error => { if (active) setDraftError(String(error)) })
-    return () => { active = false }
+    }).catch(error => {
+      if (mounted.current && requestId === draftRequest.current && selectedUploadRef.current === uploadId) setDraftError(error instanceof Error ? error.message : String(error))
+    })
+  }
+
+  useEffect(() => {
+    loadDeliveryDraft(selectedUploadId)
   }, [selectedUploadId])
 
   // A successful revision is both the persisted baseline and the form snapshot.
@@ -226,11 +252,11 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
     return () => { cancelAnimationFrame(frame); pendingLogs = []; source.close(); setLiveTail(false) }
   }, [selectedBuildId, polling, followLogs])
 
-  async function loadBuildLogs(buildId: string, cursor: { tail?: boolean; before_sequence?: number; after_sequence?: number } = { tail: true }) {
+  async function loadBuildLogs(buildId: string, cursor: { tail?: boolean; before_sequence?: number; after_sequence?: number } = { tail: true }, options: { preserveFollow?: boolean } = {}) {
     if (!buildId) return
     const requestId = ++logRequest.current
     setLogWindowBusy(true)
-    setFollowLogs(Boolean(cursor.tail))
+    if (!options.preserveFollow) setFollowLogs(Boolean(cursor.tail))
     try {
       const response = await buildApi.buildLogs(buildId, BUILD_LOG_WINDOW, cursor)
       if (mounted.current && requestId === logRequest.current && selectedBuildRef.current === buildId) {
@@ -263,12 +289,13 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
       const nextBuild = preferredBuild || buildData.builds.find(build => build.upload_id === nextUploadId) || null
       const nextDeployment = deploymentData.deployments.find(deployment => deployment.id === selectedDeploymentId && deployment.build_id === nextBuild?.id)
         || deploymentData.deployments.find(deployment => deployment.build_id === nextBuild?.id) || null
+      const sameBuild = Boolean(nextBuild && nextBuild.id === selectedBuildRef.current)
       setSelectedUploadId(nextUploadId)
       setSelectedBuildId(nextBuild?.id || "")
       setSelectedDeploymentId(nextDeployment?.id || "")
       if (nextBuild) {
         writeBuildHash(nextBuild.id, true)
-        await loadBuildLogs(nextBuild.id)
+        if (!sameBuild || followLogsRef.current) await loadBuildLogs(nextBuild.id, { tail: true }, { preserveFollow: sameBuild })
       } else {
         logRequest.current += 1
         setBuildLogs([])
@@ -410,11 +437,12 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
   }
 
   async function requestStopBuild(buildId = selectedBuildId) {
-    if (!buildId) return
-    if (!(await confirm({ title: t("requestStopBuild"), description: t("requestStopConfirm") }))) return
-    const owner = selectionRevision.current
-    setBusy(true)
+    if (!buildId || busy || actionPending.current) return
+    actionPending.current = true
     try {
+      if (!(await confirm({ title: t("requestStopBuild"), description: t("requestStopConfirm") }))) return
+      const owner = selectionRevision.current
+      setBusy(true)
       const build = await buildApi.cancelBuild(buildId)
       if (!mounted.current) return
       if (owner !== selectionRevision.current || selectedBuildRef.current !== buildId) { await refresh(); return }
@@ -426,7 +454,74 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
     } catch (err) {
       notifyError(err)
     } finally {
+      actionPending.current = false
       setBusy(false)
+    }
+  }
+
+  function openQuickDeploy(build: BuildRecord) {
+    if (busy || deploymentPending.current) return
+    const requestId = ++quickDeployRequest.current
+    const sameUploadDraft = deliveryDraft && deliveryDraft.upload_id === build.upload_id ? deliveryDraft : null
+    if (sameUploadDraft) {
+      const baseline = JSON.stringify({ serverId, overwrite: deployOverwrite, start: deployStart })
+      setQuickDeploy({ build, draft: sameUploadDraft, loading: false, error: null, serverId, overwrite: deployOverwrite, start: deployStart, baseline })
+      return
+    }
+    setQuickDeploy({ build, draft: null, loading: true, error: null, serverId: "", overwrite: false, start: false, baseline: "" })
+    void buildApi.deliveryDraft(build.upload_id).then(draft => {
+      if (!mounted.current || requestId !== quickDeployRequest.current) return
+      const nextServerId = draft.server_id || ""
+      const baseline = JSON.stringify({ serverId: nextServerId, overwrite: draft.overwrite, start: draft.start })
+      setQuickDeploy({ build, draft, loading: false, error: null, serverId: nextServerId, overwrite: draft.overwrite, start: draft.start, baseline })
+    }).catch(err => {
+      if (!mounted.current || requestId !== quickDeployRequest.current) return
+      setQuickDeploy(current => current ? { ...current, loading: false, error: err instanceof Error ? err.message : String(err) } : null)
+    })
+  }
+
+  async function submitQuickDeploy() {
+    if (!quickDeploy?.draft || busy || deploymentPending.current) return
+    const { build, draft } = quickDeploy
+    const owner = selectionRevision.current
+    deploymentPending.current = true
+    setBusy(true)
+    setQuickDeploy(current => current ? { ...current, error: null } : null)
+    try {
+      const options = {
+        server_id: quickDeploy.serverId.trim() || undefined,
+        start: quickDeploy.start,
+        overwrite: quickDeploy.overwrite,
+        manifest_patch: configDrafts[build.id] || draft.manifest_patch,
+      }
+      const preview = await buildApi.previewDeployment(build.id, options)
+      const summary = formatDeploymentSummary(preview.server_id, options, {
+        target: tx("deploymentTarget"), overwrite: tx("overwriteExisting"), start: tx("startAfterDeploy"),
+        yes: tx("enabledChoice"), no: tx("disabledChoice"), unresolved: tx("unavailableTarget"),
+      })
+      if (!(await confirm({ title: tx("confirmDeploymentTitle"), description: `${summary}\n${preview.changed_fields.join(", ")}\n${preview.config_digest}`, details: <JsonPanel copyLabel={t("copy")} data={{ build_id: preview.build_id, credential_state: preview.credential_state, interrupts_existing_service: preview.interrupts_existing_service, manifest: preview.manifest }} /> }))) return
+      const deployment = await buildApi.deployBuild(build.id, {
+        ...options,
+        expected_config_digest: preview.config_digest,
+        expected_previous_config_digest: preview.expected_previous_config_digest,
+        expected_credential_binding_digest: preview.expected_credential_binding_digest,
+      })
+      const savedDraft = await buildApi.saveDeliveryDraft(build.upload_id, deliveryDraftRequest(draft, {
+        manifest_patch: options.manifest_patch || {}, build_id: build.id, deployment_id: deployment.id,
+        server_id: deployment.server_id, start: quickDeploy.start, overwrite: quickDeploy.overwrite,
+      })).catch(error => { throw new Error(`Deployment ${deployment.id}: ${deployment.status}. Task context could not be saved; refresh before retrying. ${String(error)}`) })
+      if (mounted.current && owner === selectionRevision.current && selectedUploadRef.current === build.upload_id) adoptDeliveryDraft(savedDraft)
+      if (mounted.current) {
+        quickDeployRequest.current += 1
+        setQuickDeploy(null)
+        notify(`${t("deployBuild")}: ${deployment.status} · ${deployment.server_id}`, deployment.status === "success" ? "success" : "error")
+        await refresh(selectedBuildRef.current === build.id ? build.id : undefined)
+      }
+    } catch (err) {
+      if (mounted.current) setQuickDeploy(current => current ? { ...current, error: err instanceof Error ? err.message : String(err) } : null)
+    } finally {
+      deploymentPending.current = false
+      if (mounted.current) setBusy(false)
     }
   }
 
@@ -464,7 +559,7 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
 
   async function rollback(deploymentId: string) {
     const deployment = deployments.find((item) => item.id === deploymentId)
-    if (!deployment?.rollback_available || busy) return
+    if (!deployment?.rollback_available || busy || actionPending.current) return
     const start = rollbackStartFor(rollbackOption, deploymentId)
     const summary = formatRollbackSummary(deployment.server_id, start, {
       target: tx("deploymentTarget"),
@@ -474,9 +569,10 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
       no: tx("disabledChoice"),
       unresolved: tx("unavailableTarget"),
     })
-    if (!(await confirm({ title: tx("confirmRollbackTitle"), description: summary, destructive: true }))) return
-    setBusy(true)
+    actionPending.current = true
     try {
+      if (!(await confirm({ title: tx("confirmRollbackTitle"), description: summary, destructive: true }))) return
+      setBusy(true)
       const response = await buildApi.rollback(deploymentId, start)
       const outcomeError = rollbackResultError(response.server, deployment.server_id, start)
       if (response.deployment.id !== deploymentId || outcomeError) throw new Error(outcomeError || "Rollback deployment did not match the confirmed target.")
@@ -485,14 +581,17 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
     } catch (err) {
       notifyError(err)
     } finally {
+      actionPending.current = false
       setBusy(false)
     }
   }
 
   async function deleteUpload(upload: ProjectUpload) {
-    if (!(await confirm({ title: tx("deleteUploadTitle"), description: tx("deleteUploadDesc"), destructive: true }))) return
-    setBusy(true)
+    if (busy || actionPending.current) return
+    actionPending.current = true
     try {
+      if (!(await confirm({ title: tx("deleteUploadTitle"), description: tx("deleteUploadDesc"), destructive: true }))) return
+      setBusy(true)
       await buildApi.deleteUpload(upload.id)
       if (!mounted.current) return
       notify(tx("deleteSuccess"), "success")
@@ -505,14 +604,17 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
       // 409 的结构化 detail.message 已由 API 层提取，直接作为 Toast 展示。
       notifyError(err)
     } finally {
+      actionPending.current = false
       setBusy(false)
     }
   }
 
   async function deleteBuild(build: BuildRecord) {
-    if (!(await confirm({ title: tx("deleteBuildTitle"), description: tx("deleteBuildDesc"), destructive: true }))) return
-    setBusy(true)
+    if (busy || actionPending.current) return
+    actionPending.current = true
     try {
+      if (!(await confirm({ title: tx("deleteBuildTitle"), description: tx("deleteBuildDesc"), destructive: true }))) return
+      setBusy(true)
       await buildApi.deleteBuild(build.id)
       if (!mounted.current) return
       notify(tx("deleteSuccess"), "success")
@@ -524,14 +626,17 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
     } catch (err) {
       notifyError(err)
     } finally {
+      actionPending.current = false
       setBusy(false)
     }
   }
 
   async function deleteDeployment(deployment: DeploymentRecord) {
-    if (!(await confirm({ title: tx("deleteDeploymentTitle"), description: tx("deleteDeploymentDesc"), destructive: true }))) return
-    setBusy(true)
+    if (busy || actionPending.current) return
+    actionPending.current = true
     try {
+      if (!(await confirm({ title: tx("deleteDeploymentTitle"), description: tx("deleteDeploymentDesc"), destructive: true }))) return
+      setBusy(true)
       await buildApi.deleteDeployment(deployment.id)
       if (!mounted.current) return
       notify(tx("deleteSuccess"), "success")
@@ -540,6 +645,7 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
     } catch (err) {
       notifyError(err)
     } finally {
+      actionPending.current = false
       setBusy(false)
     }
   }
@@ -609,13 +715,34 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
       description={t("buildDeployDesc")}
       helpLabel={t("pageHelp")}
       helpContent={<><p>{tx("projectContextDesc")}</p><p>{t("longBuildHint")}</p></>}
-      toolbar={<div role="tablist" aria-label={tx("workspaceNavigation")} className="flex flex-wrap gap-1 rounded-lg bg-muted p-1">
-        {(["workspace", "builds", "deployments", "logs"] as WorkspaceSection[]).map((section) => <Button key={section} type="button" role="tab" aria-selected={activeSection === section} variant={activeSection === section ? "secondary" : "ghost"} onClick={() => setActiveSection(section)}>{tx(`${section}Tab`)}{section === "builds" ? ` (${builds.length})` : section === "deployments" ? ` (${deployments.length})` : ""}</Button>)}
+      toolbar={<div role="tablist" aria-label={tx("workspaceNavigation")} className="flex flex-wrap gap-1 rounded-lg bg-muted p-1"
+        onKeyDown={event => {
+          const sections: WorkspaceSection[] = ["workspace", "builds", "deployments", "logs"]
+          const currentIndex = sections.indexOf(activeSection)
+          if (currentIndex < 0) return
+          let nextIndex = -1
+          if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % sections.length
+          else if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + sections.length) % sections.length
+          else if (event.key === "Home") nextIndex = 0
+          else if (event.key === "End") nextIndex = sections.length - 1
+          if (nextIndex >= 0) {
+            event.preventDefault()
+            setActiveSection(sections[nextIndex])
+            const tabButtons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+            tabButtons[nextIndex]?.focus()
+          }
+        }}>
+        {(["workspace", "builds", "deployments", "logs"] as WorkspaceSection[]).map((section) => {
+          const showCount = !loading && !loadError
+          return <Button key={section} type="button" role="tab" tabIndex={activeSection === section ? 0 : -1} aria-selected={activeSection === section} variant="ghost"
+            className={activeSection === section ? "border border-border bg-card text-foreground shadow-sm hover:bg-card" : "border border-transparent text-muted-foreground hover:text-foreground"}
+            onClick={() => setActiveSection(section)}>{tx(`${section}Tab`)}{showCount && section === "builds" ? ` (${builds.length})` : showCount && section === "deployments" ? ` (${deployments.length})` : ""}</Button>
+        })}
       </div>}
     />
 
     {loadError && <Alert variant="destructive" role="alert"><AlertDescription className="flex flex-wrap items-center justify-between gap-2"><span>{c.listFailed}: {loadError}</span><Button size="sm" variant="outline" disabled={loading} onClick={() => void refresh()}>{t("retry")}</Button></AlertDescription></Alert>}
-    {draftError && <Alert variant="destructive"><AlertDescription>{draftError}</AlertDescription></Alert>}
+    {draftError && <Alert variant="destructive" role="alert"><AlertDescription className="flex flex-wrap items-center justify-between gap-2"><span>{draftError}</span>{selectedUploadId && <Button size="sm" variant="outline" disabled={busy} onClick={() => loadDeliveryDraft(selectedUploadId)}>{t("retry")}</Button>}</AlertDescription></Alert>}
     {loading && <p role="status" className="text-sm text-muted-foreground">{c.refreshing}</p>}
 
     {activeSection === "workspace" ? <>
@@ -659,18 +786,20 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
               <label className="flex items-start gap-2 text-sm" htmlFor={`${fieldId}-start`}><input id={`${fieldId}-start`} type="checkbox" className="mt-1" aria-label={tx("startAfterDeploy")} aria-describedby={`${fieldId}-start-help`} checked={deployStart} onChange={event => setDeployStart(event.target.checked)} /><FieldLabel className="font-medium" label={tx("startAfterDeploy")} help={tx("startAfterDeployDesc")} helpId={`${fieldId}-start-help`} zh={t("uploads") === "项目上传"} /></label>
             </div>
           </fieldset>}
-          {settingsDirty && <Button variant="outline" disabled={busy || !deliveryDraft} onClick={() => {
+          {settingsDirty && <Button variant="outline" disabled={busy || actionPending.current || !deliveryDraft} onClick={() => {
+            if (busy || actionPending.current) return
+            actionPending.current = true
             setBusy(true)
-            void (selectedBuild ? saveDeliveryConfiguration(selectedBuild.id, mergeManifestPatch(selectedBuild.manifest || {}, configDrafts[selectedBuild.id] || deliveryDraft?.manifest_patch || {})) : saveBuildOptions()).catch(notifyError).finally(() => setBusy(false))
+            void (selectedBuild ? saveDeliveryConfiguration(selectedBuild.id, mergeManifestPatch(selectedBuild.manifest || {}, configDrafts[selectedBuild.id] || deliveryDraft?.manifest_patch || {})) : saveBuildOptions()).catch(notifyError).finally(() => { actionPending.current = false; setBusy(false) })
           }}>{t("uploads") === "项目上传" ? "保存交付选项" : "Save delivery options"}</Button>}
           <div className="delivery-task-actions flex flex-wrap items-center gap-2 border-t pt-3">
             <Button variant="secondary" onClick={() => void runPreflight()} disabled={busy}>{tx("runPreflight")}</Button>
             {preflight && <Button variant="outline" onClick={() => void runPreflight(selectedUploadId, true)} disabled={busy}>{tx("forceRefresh")}</Button>}
             <Button variant="secondary" onClick={() => void previewPlan()} disabled={busy}>{tx("previewPlan")}</Button>
-            <Button onClick={() => void createBuild()} disabled={busy}>{t("createBuild")}</Button>
+            <Button onClick={() => void createBuild()} disabled={busy || !deliveryDraft}>{t("createBuild")}</Button>
             {selectedBuild?.status === "success" && <Button variant="outline" disabled={busy} onClick={() => setEditingBuildId(selectedBuild.id)}>{t("edit")} · {t("manifest")}</Button>}
             {latestDeployment?.status === "success" && <Button asChild variant="outline"><a href={`#/servers/${encodeURIComponent(latestDeployment.server_id)}`}>{t("viewServerDetail")}</a></Button>}
-            {selectedBuild?.status === "success" && <Button variant="secondary" onClick={() => void deployBuild()} disabled={busy}>{t("deployBuild")}</Button>}
+            {selectedBuild?.status === "success" && <Button variant="secondary" onClick={() => void deployBuild()} disabled={busy || !deliveryDraft}>{t("deployBuild")}</Button>}
             {selectedBuild && canRequestStop(selectedBuild) && <Button variant="outline" onClick={() => void requestStopBuild()} disabled={busy}>{t("requestStopBuild")}</Button>}
           </div>
         </>}
@@ -688,27 +817,43 @@ export function BuildsPage({ t, initialBuildId = "" }: { t: TFunction; initialBu
 
     </> : null}
 
-    {activeSection === "builds" ? <BuildRecordsTable builds={builds} busy={busy} selectedBuildId={selectedBuildId} canRequestStop={canRequestStop} onShowBuild={(build) => showBuild(build, "workspace")} onLoadLogs={(build) => showBuild(build, "logs")} onRequestStop={(id) => void requestStopBuild(id)} onDeploy={(id) => void deployBuild(id)} onRetry={retryBuild} onDelete={(build) => void deleteBuild(build)} t={t} /> : null}
-    {activeSection === "deployments" ? <>
+    <div hidden={activeSection !== "builds"}><BuildRecordsTable builds={builds} busy={busy} selectedBuildId={selectedBuildId} canRequestStop={canRequestStop} onShowBuild={(build) => showBuild(build, "workspace")} onLoadLogs={(build) => showBuild(build, "logs")} onRequestStop={(id) => void requestStopBuild(id)} onDeploy={(id) => { const target = builds.find(item => item.id === id); if (target) openQuickDeploy(target) }} onRetry={retryBuild} onDelete={(build) => void deleteBuild(build)} t={t} /></div>
+    <div hidden={activeSection !== "deployments"} className="flex flex-col gap-4">
       {selectedDeployment && <Card>
         <CardHeader><CardTitle>{tx("rollbackSummary")}</CardTitle></CardHeader>
         <CardContent className="grid gap-3 md:grid-cols-3">
           <div className="rounded-md bg-muted/30 px-3 py-2 text-sm"><div className="text-xs text-muted-foreground">{tx("deploymentTarget")}</div><div className="break-all font-mono">{selectedDeployment.server_id}</div></div>
-          <div className="rounded-md bg-muted/30 px-3 py-2 text-sm"><div className="text-xs text-muted-foreground">{tx("restoresSnapshot")}</div><div>{tx("enabledChoice")}</div></div>
-          <label className="flex items-start gap-2 rounded-md border px-3 py-2 text-sm" htmlFor={`${fieldId}-rollback-start`}><input id={`${fieldId}-rollback-start`} type="checkbox" className="mt-1" aria-label={tx("startAfterRollback")} aria-describedby={`${fieldId}-rollback-start-help`} checked={rollbackStart} disabled={busy || !selectedDeployment.rollback_available} onChange={(event) => setRollbackOption({ deploymentId: selectedDeployment.id, start: event.target.checked })} /><FieldLabel className="font-medium" label={tx("startAfterRollback")} help={tx("startAfterRollbackDesc")} helpId={`${fieldId}-rollback-start-help`} zh={t("uploads") === "项目上传"} /></label>
+          <div className="rounded-md bg-muted/30 px-3 py-2 text-sm"><div className="text-xs text-muted-foreground">{tx("restoresSnapshot")}</div><div>{selectedDeployment.rollback_available ? tx("enabledChoice") : (t("uploads") === "项目上传" ? "不可回滚（无可用快照）" : "Rollback unavailable")}</div></div>
+          <label className="flex items-start gap-2 rounded-md border px-3 py-2 text-sm" htmlFor={`${fieldId}-rollback-start`}><input id={`${fieldId}-rollback-start`} type="checkbox" className="mt-1" aria-label={tx("startAfterRollback")} aria-describedby={`${fieldId}-rollback-start-help`} checked={rollbackStart} disabled={busy || !selectedDeployment.rollback_available} onChange={(event) => setRollbackOption({ deploymentId: selectedDeployment.id, start: event.target.checked })} /><FieldLabel className="font-medium" label={tx("startAfterRollback")} help={selectedDeployment.rollback_available ? tx("startAfterRollbackDesc") : (t("uploads") === "项目上传" ? "当前部署没有可回滚快照" : "No rollback snapshot is available for this deployment")} helpId={`${fieldId}-rollback-start-help`} zh={t("uploads") === "项目上传"} /></label>
         </CardContent>
       </Card>}
       <DeploymentRecordsTable deployments={deployments} busy={busy} selectedDeploymentId={selectedDeploymentId} onSelect={(deployment) => showDeployment(deployment)} onDetail={(deployment) => showDeployment(deployment, true)} onRollback={(id) => void rollback(id)} onDelete={(deployment) => void deleteDeployment(deployment)} t={t} />
-    </> : null}
-    {activeSection === "logs" ? selectedBuild ? <BuildLogWorkbench><BuildLogsTable logs={buildLogs} filter={logFilter} onFilterChange={setLogFilter} selectedBuildLabel={`${selectedBuild.id} · ${localizeStatus(t, selectedBuild.status)} · ${buildLogs.length}`} live={liveTail} t={t} windowNavigation={{ busy: logWindowBusy, following: followLogs, earlier: logBounds.earlier, later: logBounds.later, onEarlier: () => void loadBuildLogs(selectedBuildId, { before_sequence: buildLogs[0]?.sequence }), onLater: () => void loadBuildLogs(selectedBuildId, { after_sequence: buildLogs.at(-1)?.sequence }), onLatest: () => void loadBuildLogs(selectedBuildId), onPause: () => setFollowLogs(false) }} /><BuildOutputPanels build={selectedBuild} log={selectedBuildLog} t={t} /></BuildLogWorkbench> : <div className="flex flex-wrap items-center gap-3"><p className="text-sm text-muted-foreground">{c.selectBuild}</p><Button variant="outline" onClick={() => setActiveSection("builds")}>{tx("buildsTab")}</Button></div> : null}
+    </div>
+    <div hidden={activeSection !== "logs"}>{selectedBuild ? <BuildLogWorkbench><BuildLogsTable logs={buildLogs} filter={logFilter} onFilterChange={setLogFilter} selectedBuildLabel={`${selectedBuild.id} · ${localizeStatus(t, selectedBuild.status)} · ${buildLogs.length}`} live={liveTail} t={t} windowNavigation={{ busy: logWindowBusy, following: followLogs, earlier: logBounds.earlier, later: logBounds.later, onEarlier: () => void loadBuildLogs(selectedBuildId, { before_sequence: buildLogs[0]?.sequence }), onLater: () => void loadBuildLogs(selectedBuildId, { after_sequence: buildLogs.at(-1)?.sequence }), onLatest: () => void loadBuildLogs(selectedBuildId), onPause: () => setFollowLogs(false) }} /><BuildOutputPanels build={selectedBuild} log={selectedBuildLog} t={t} /></BuildLogWorkbench> : <div className="flex flex-wrap items-center gap-3"><p className="text-sm text-muted-foreground">{c.selectBuild}</p><Button variant="outline" onClick={() => setActiveSection("builds")}>{tx("buildsTab")}</Button></div>}</div>
 
     <Toaster toast={toast} onClose={() => setToast(null)} />
     {editingBuildId && <DeliveryConfigEditor manifest={mergeManifestPatch(builds.find(item => item.id === editingBuildId)?.manifest || {}, configDrafts[editingBuildId] || deliveryDraft?.manifest_patch || {})} locale={t("uploads") === "项目上传" ? "zh-CN" : "en-US"} t={t} onClose={() => setEditingBuildId(null)} onSave={manifest => saveDeliveryConfiguration(editingBuildId, manifest)} />}
     {confirmDialog}
 
+    <FormDialog open={quickDeploy !== null} onClose={() => void closeQuickDeploy()} dirty={quickDeployDirty} pending={busy} closeLabel={t("close")}
+      title={zh ? `配置并部署 · ${quickDeploy?.build.id.slice(0, 8) || ""}` : `Configure & deploy · ${quickDeploy?.build.id.slice(0, 8) || ""}`}
+      description={tx("deploymentOptions")} error={quickDeploy?.error || null} className="max-w-2xl"
+      footer={<><Button variant="outline" disabled={busy || !quickDeploy} onClick={() => { const target = quickDeploy?.build; if (!target) return; quickDeployRequest.current += 1; setQuickDeploy(null); void showBuild(target, "workspace") }}>{zh ? "在工作台编辑 Manifest" : "Edit manifest in workspace"}</Button><Button variant="outline" disabled={busy} onClick={() => void closeQuickDeploy()}>{t("cancel")}</Button><Button type="submit" form="quick-deploy-form" disabled={busy || !quickDeploy?.draft}>{t("deployBuild")}</Button></>}>
+      {quickDeploy?.loading ? <p role="status" className="text-sm text-muted-foreground">{c.refreshing}</p> : quickDeploy && !quickDeploy.draft ? <Button variant="outline" size="sm" disabled={busy} onClick={() => openQuickDeploy(quickDeploy.build)}>{t("retry")}</Button> : quickDeploy?.draft ? <form id="quick-deploy-form" className="flex flex-col gap-4" onSubmit={event => { event.preventDefault(); void submitQuickDeploy() }}>
+        <Field label={tx("deploymentTarget")} htmlFor={`${fieldId}-quick-target`} help={t("overrideServerId")} helpId={`${fieldId}-quick-target-help`} zh={zh}>
+          <Input id={`${fieldId}-quick-target`} disabled={busy} aria-label={t("overrideServerId")} aria-describedby={`${fieldId}-quick-target-help`} placeholder={typeof quickDeploy.build.manifest?.id === "string" ? quickDeploy.build.manifest.id : t("overrideServerId")} value={quickDeploy.serverId} onChange={event => setQuickDeploy(current => current ? { ...current, serverId: event.target.value } : null)} />
+        </Field>
+        <div className="grid gap-3 md:grid-cols-2">
+          <label className="flex items-start gap-2 rounded-md border px-3 py-2 text-sm"><input type="checkbox" className="mt-1" disabled={busy} checked={quickDeploy.overwrite} onChange={event => setQuickDeploy(current => current ? { ...current, overwrite: event.target.checked } : null)} /><span><span className="font-medium">{tx("overwriteExisting")}</span><span className="block text-xs text-muted-foreground">{tx("overwriteExistingDesc")}</span></span></label>
+          <label className="flex items-start gap-2 rounded-md border px-3 py-2 text-sm" htmlFor={`${fieldId}-quick-start`}><input id={`${fieldId}-quick-start`} type="checkbox" className="mt-1" disabled={busy} aria-label={tx("startAfterDeploy")} aria-describedby={`${fieldId}-quick-start-help`} checked={quickDeploy.start} onChange={event => setQuickDeploy(current => current ? { ...current, start: event.target.checked } : null)} /><FieldLabel className="font-medium" label={tx("startAfterDeploy")} help={tx("startAfterDeployDesc")} helpId={`${fieldId}-quick-start-help`} zh={zh} /></label>
+        </div>
+        <div className="text-xs text-muted-foreground">{tx("deploymentTarget")}: <span className="font-mono text-foreground">{quickDeploy.serverId.trim() || (typeof quickDeploy.build.manifest?.id === "string" ? quickDeploy.build.manifest.id : tx("unavailableTarget"))}</span> · {tx("overwriteExisting")}: {quickDeploy.overwrite ? tx("enabledChoice") : tx("disabledChoice")} · {tx("startAfterDeploy")}: {quickDeploy.start ? tx("enabledChoice") : tx("disabledChoice")}</div>
+      </form> : null}
+    </FormDialog>
+
     <Dialog open={detailDialog !== null} onOpenChange={(open) => { if (!open) setDetailDialog(null) }}>
       <DialogContent closeLabel={t("close")} className="max-w-4xl">
-        <DialogHeader><DialogTitle>{detailDialog?.title || ""}</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>{detailDialog?.title || ""}</DialogTitle><DialogDescription className="sr-only">{detailDialog?.title || t("detail")}</DialogDescription></DialogHeader>
         <DialogBody><JsonPanel copyLabel={t("copy")} text={detailDialog?.body} maxHeight="max-h-[60vh]" /></DialogBody>
       </DialogContent>
     </Dialog>

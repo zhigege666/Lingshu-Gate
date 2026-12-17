@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
-import { McpAuthorizationEditor, McpPolicyDifference, QuotaFields, QuotaSettings, currentAuthorizationSummary, selectCurrentTools, policyGroups, validQuotas, type McpServerPolicy } from "./mcp-authorization-editor"
+import { McpAuthorizationEditor, McpPolicyDifference, QuotaFields, QuotaSettings, clearServersAuthorization, currentAuthorizationSummary, reconcileConsentDraft, selectContinuousServers, selectCurrentTools, policyGroups, validQuotas, type McpServerPolicy } from "./mcp-authorization-editor"
 import type { OAuthTool } from "./oauth-api"
 import { OAuthToolPicker } from "./oauth-tool-picker"
 import { ScopeDifference } from "./oauth-scope-difference"
@@ -113,7 +113,88 @@ describe("当前目录批选", () => {
     expect(next.policies).toEqual([])
   })
   it("摘要按实际工具读写计数，空目录的显式持续授权仍有 MCP 计数", () => {
-    expect(currentAuthorizationSummary(tools, ["a-read", "b-write"], policies)).toEqual({ servers: 3, tools: 3, read: 1, write: 2, continuous: 2, byServer: { a: 2, b: 1 } })
+    expect(currentAuthorizationSummary(tools, ["a-read", "b-write"], policies)).toEqual({ servers: 3, tools: 3, read: 1, write: 2, continuous: 2, continuousRead: 1, continuousWrite: 1, selectedServers: 1, byServer: { a: 2, b: 1 } })
+  })
+  it("批量持续授权读写清除快照选择，保留绑定身份，并可切回当前工具快照", () => {
+    const groups = [
+      { ...policyGroups(tools)[0], server_binding: "bind-a" },
+      policyGroups(tools)[1],
+    ]
+    const allWrite = selectContinuousServers({ groups, tools, selected: ["b-write"], policies: [], modes: { b: "selected" }, access: "write" })
+    expect(allWrite.selected).toEqual([])
+    expect(allWrite.policies).toEqual([
+      { server_id: "a", server_binding: "bind-a", mode: "continuous", access: "write" },
+      { server_id: "b", mode: "continuous", access: "write" },
+    ])
+    expect(allWrite.modes).toEqual({ a: "continuous", b: "continuous" })
+    expect(currentAuthorizationSummary(tools, allWrite.selected, allWrite.policies)).toMatchObject({ servers: 2, tools: 4, read: 2, write: 2, continuous: 2, continuousRead: 0, continuousWrite: 2, selectedServers: 0 })
+
+    const partialRead = selectContinuousServers({ groups, tools, selected: ["a-read", "b-write"], policies: [{ server_id: "a", server_binding: "bind-a", mode: "continuous", access: "write" }], modes: { a: "continuous", b: "selected" }, access: "read", serverIds: ["b"] })
+    expect(partialRead.selected).toEqual(["a-read"])
+    expect(partialRead.policies).toEqual([
+      { server_id: "a", server_binding: "bind-a", mode: "continuous", access: "write" },
+      { server_id: "b", mode: "continuous", access: "read" },
+    ])
+    expect(partialRead.modes).toEqual({ a: "continuous", b: "continuous" })
+
+    const backToSnapshot = selectCurrentTools({ tools, selected: allWrite.selected, policies: allWrite.policies, modes: allWrite.modes, access: "read" })
+    expect(backToSnapshot.policies).toEqual([])
+    expect(backToSnapshot.selected).toEqual(["a-read", "b-read"])
+  })
+  it("刷新或重登时校准草稿：保留未变快照与绑定，剔除变更或下线项", () => {
+    const previousSnapshots = new Map([["a-read", "a1"], ["b-write", "b2"], ["gone", "g1"]])
+    const nextTools: OAuthTool[] = [
+      { id: "a-read", name: "Read A", server_id: "a", access: "read", snapshot: "a1" },
+      { id: "b-write", name: "Write B", server_id: "b", access: "write", snapshot: "b2-changed" },
+      { id: "c-read", name: "Read C", server_id: "c", access: "read", snapshot: "c1" },
+    ]
+    const result = reconcileConsentDraft({
+      tools: nextTools,
+      previousSnapshots,
+      serverBindings: { a: "bind-a", c: "bind-c-new" },
+      selected: ["a-read", "b-write", "gone"],
+      policies: [
+        { server_id: "a", server_binding: "bind-a", mode: "continuous", access: "read" },
+        { server_id: "c", server_binding: "bind-c-old", mode: "continuous", access: "write" },
+        { server_id: "offline", server_binding: "bind-off", mode: "continuous", access: "read" },
+      ],
+      modes: { a: "continuous", b: "selected", c: "continuous", offline: "continuous" },
+    })
+    expect(result.selected).toEqual(["a-read"])
+    expect(result.policies).toEqual([{ server_id: "a", server_binding: "bind-a", mode: "continuous", access: "read" }])
+    expect(result.modes).toEqual({ a: "continuous", b: "selected" })
+    expect(result.removedTools).toBe(2)
+    expect(result.removedPolicies).toBe(2)
+  })
+  it("按指定 MCP 清空授权时不误清其他 MCP", () => {
+    const cleared = clearServersAuthorization({
+      tools,
+      selected: ["a-read", "b-write"],
+      policies: [{ server_id: "a", mode: "continuous", access: "read" }],
+      modes: { a: "continuous", b: "selected" },
+      serverIds: ["b"],
+    })
+    expect(cleared.selected).toEqual(["a-read"])
+    expect(cleared.policies).toEqual([{ server_id: "a", mode: "continuous", access: "read" }])
+    expect(cleared.modes).toEqual({ a: "continuous", b: "none" })
+  })
+  it("开启模式筛选与工具跳转时不增加额外单选控件并渲染状态提示", () => {
+    const html = renderToStaticMarkup(<McpAuthorizationEditor groups={policyGroups(tools)} policies={[{ server_id: "a", mode: "continuous", access: "write" }]} modes={{ a: "continuous", b: "selected" }} selectionCounts={{ a: 2, b: 0 }} onMode={vi.fn()} onAccess={vi.fn()} onSelectCurrent={vi.fn()} onInspectTools={vi.fn()} onBulkFiltered={vi.fn()} showModeFilter canWrite zh />)
+    const radios = [...html.matchAll(/<input\b[^>]*type="radio"[^>]*>/g)]
+    expect(radios).toHaveLength(8)
+    expect(html).toContain('aria-pressed="true"')
+    expect(html).toContain("持续授权 (1)")
+    expect(html).toContain("含未来读写")
+    expect(html).toContain("未选工具")
+    expect(html).toContain("authorization-snapshot-secondary")
+    expect(html).toContain("筛选工具")
+  })
+  it("空模式筛选不渲染匹配批量条，超 100 个过滤结果时阻断批量持续按钮", () => {
+    const manyGroups = Array.from({ length: 101 }, (_, index) => ({ server_id: `s-${index}`, server_name: null, tool_count: 1, read_count: 1, write_count: 0 }))
+    const html = renderToStaticMarkup(<McpAuthorizationEditor groups={manyGroups} policies={[]} modes={{}} onMode={vi.fn()} onAccess={vi.fn()} onBulkFiltered={vi.fn()} showModeFilter canWrite zh />)
+    expect(html).not.toContain("authorization-filtered-bar")
+    const overLimit = selectContinuousServers({ groups: manyGroups.slice(0, 2), tools: [], selected: [], policies: [], modes: {}, access: "read" })
+    expect(overLimit.policies).toHaveLength(2)
   })
   it("折叠的高级配额仍展示实际值，非法值会展开修正", () => {
     const closed = renderToStaticMarkup(<QuotaSettings rate={6000} concurrency={100} onRate={vi.fn()} onConcurrency={vi.fn()} zh singleColumn />)

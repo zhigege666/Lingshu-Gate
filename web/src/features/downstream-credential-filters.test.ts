@@ -22,6 +22,7 @@ it("combines status, service and requirement filters without mutating source",()
 it('distinguishes loading, failed, no match and no declared slot states',async()=>{
  const {downstreamEmptyState}=await import('./downstream-credential-filters')
  expect(downstreamEmptyState(200,false,false)).toBe('noCurrentMatches')
+ expect(downstreamEmptyState(200,false,true)).toBe('notLoaded')
  expect(downstreamEmptyState(0,false,false)).toBe('empty')
  expect(downstreamEmptyState(0,true,false)).toBe('loadingData')
  expect(downstreamEmptyState(0,false,true)).toBe('notLoaded')

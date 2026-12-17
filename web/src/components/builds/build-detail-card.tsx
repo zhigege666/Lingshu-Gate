@@ -31,7 +31,7 @@ export function BuildDetailCard({ build, logs, streamConnected, t, onCopied }: {
           <Info label={t("uploadId")} value={build.upload_id} />
           <Info label={t("createdAt")} value={formatDateTime(build.created_at)} />
           <Info label={t("updatedAt")} value={formatDateTime(build.updated_at)} />
-          <Info label={t("logCount")} value={String(logs.length)} />
+          <Info label={t("logCount")} value={`${logs.length} (${zh ? "已载入窗口" : "loaded window"})`} />
         </dl>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="secondary" onClick={() => void copyText(build.id).then((ok) => ok && onCopied(t("copyBuildId")))}>{t("copyBuildId")}</Button>

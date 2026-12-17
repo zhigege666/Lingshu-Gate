@@ -79,7 +79,21 @@ export function ConsoleDesignProvider({ children, initialLocale }: { children: R
       boxShadow: "0 10px 32px rgb(0 0 0 / 16%)",
     },
     components: {
-      Button: { primaryShadow: "none", defaultShadow: "none", colorPrimary: "#185ed8", colorPrimaryHover: "#1551bd", colorPrimaryActive: "#11449e", paddingInline: 16, paddingInlineSM: 12 },
+      Button: {
+        primaryShadow: "none",
+        defaultShadow: "none",
+        colorPrimary: "#185ed8",
+        colorPrimaryHover: "#1551bd",
+        colorPrimaryActive: "#11449e",
+        ...(mode === "dark" ? {
+          defaultHoverColor: "#6aa3ff",
+          defaultHoverBorderColor: "#4589f7",
+          defaultActiveColor: "#93c5fd",
+          defaultActiveBorderColor: "#60a5fa",
+        } : {}),
+        paddingInline: 16,
+        paddingInlineSM: 12,
+      },
       Tabs: { horizontalItemGutter: 24, titleFontSize: 14 },
       Table: { cellPaddingBlock: dimensions.cellBlock, cellPaddingInline: dimensions.cellInline, cellPaddingBlockMD: dimensions.cellCompact, cellPaddingInlineMD: dimensions.cellInline, cellPaddingBlockSM: dimensions.cellCompact, cellPaddingInlineSM: dimensions.cellInline, headerBorderRadius: 0 },
       Card: { bodyPadding: dimensions.panelPadding, headerPadding: dimensions.panelPadding, borderRadiusLG: dimensions.panelRadius, headerFontSize: 16 },

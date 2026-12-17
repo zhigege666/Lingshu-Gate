@@ -59,11 +59,16 @@ export function LogsEventsPage({ t, canManageRetention = false }: { t: TFunction
   const currentApplied = activeTab === "logs" ? applied.logs : applied.events
   const hasAppliedFilters = Object.entries(currentApplied).some(([key, value]) => key !== "limit" && value !== undefined && value !== "")
   const emptyLabel = busy ? t("loadingData") : error ? t("notLoaded") : hasAppliedFilters ? t("noAppliedMatches") : t("noData")
-  const logEventTypes = useMemo(() => unique(logs.map((item) => item.event_type).filter(Boolean) as string[]), [logs])
-  const logSources = useMemo(() => unique(logs.map((item) => item.source).filter(Boolean)), [logs])
-  const eventTypes = useMemo(() => unique(events.map((item) => item.type).filter(Boolean)), [events])
-  const eventSources = useMemo(() => unique(events.map((item) => item.source).filter(Boolean)), [events])
-  usePageRefresh(() => loadLogsEvents(applied), busy)
+  const [resetVersion, setResetVersion] = useState(0)
+  const [knownLogEventTypes, setKnownLogEventTypes] = useState<string[]>([])
+  const [knownLogSources, setKnownLogSources] = useState<string[]>([])
+  const [knownEventTypes, setKnownEventTypes] = useState<string[]>([])
+  const [knownEventSources, setKnownEventSources] = useState<string[]>([])
+  const logEventTypes = useMemo(() => unique([...knownLogEventTypes, ...logs.map((item) => item.event_type).filter(Boolean) as string[]]), [knownLogEventTypes, logs])
+  const logSources = useMemo(() => unique([...knownLogSources, ...logs.map((item) => item.source).filter(Boolean)]), [knownLogSources, logs])
+  const eventTypes = useMemo(() => unique([...knownEventTypes, ...events.map((item) => item.type).filter(Boolean)]), [knownEventTypes, events])
+  const eventSources = useMemo(() => unique([...knownEventSources, ...events.map((item) => item.source).filter(Boolean)]), [knownEventSources, events])
+  usePageRefresh(() => loadLogsEvents({ ...appliedRef.current, ...failedSnapshot.current }), busy)
   useEffect(() => {
     void loadLogsEvents({ logs: initial.logs, events: initial.events })
     function restoreHash() {
@@ -98,8 +103,15 @@ export function LogsEventsPage({ t, canManageRetention = false }: { t: TFunction
             ? await api.logs(snapshot.logs, controller.signal)
             : await api.events(snapshot.events, controller.signal)
           if (!requestOwner.current.owns(id) || controller.signal.aborted) return
-          if ("logs" in response) setLogs(response.logs)
-          else setEvents(response.events)
+          if ("logs" in response) {
+            setLogs(response.logs)
+            setKnownLogEventTypes(prev => unique([...prev, ...response.logs.map(item => item.event_type).filter(Boolean) as string[]]))
+            setKnownLogSources(prev => unique([...prev, ...response.logs.map(item => item.source).filter(Boolean)]))
+          } else {
+            setEvents(response.events)
+            setKnownEventTypes(prev => unique([...prev, ...response.events.map(item => item.type).filter(Boolean)]))
+            setKnownEventSources(prev => unique([...prev, ...response.events.map(item => item.source).filter(Boolean)]))
+          }
           delete failedSnapshot.current[source]
           const next = { ...appliedRef.current, [source]: snapshot[source] }
           appliedRef.current = next
@@ -134,6 +146,7 @@ export function LogsEventsPage({ t, canManageRetention = false }: { t: TFunction
     const snapshot = { logs: { limit: 80 }, events: { limit: 80 } }
     setLogFilters(snapshot.logs)
     setEventFilters(snapshot.events)
+    setResetVersion(value => value + 1)
     void loadLogsEvents(snapshot, true)
   }
 
@@ -145,7 +158,9 @@ export function LogsEventsPage({ t, canManageRetention = false }: { t: TFunction
         description={t("logFiltersDesc")}
         helpLabel={t("pageHelp")}
         stats={[
-          { label: t("error"), value: snapshotTimes.logs ? logs.filter((item) => item.level === "error").length : "—", tone: logs.some((item) => item.level === "error") ? "danger" : "default" },
+          activeTab === "logs"
+            ? { label: `${t("logRows")} · ${t("error")}`, value: snapshotTimes.logs ? logs.filter((item) => item.level === "error").length : "—", tone: logs.some((item) => item.level === "error") ? "danger" : "default" }
+            : { label: t("events"), value: snapshotTimes.events ? events.length : "—", tone: "default" },
           { label: t("updatedAt"), value: lastLoadedAt ? formatDateTime(lastLoadedAt) : t("waiting") },
         ]}
         actions={<>{canManageRetention && <RetentionPolicySettings t={t} />}<Button variant="outline" onClick={resetFilters} disabled={busy}>{t("resetConditions")}</Button><Button onClick={() => void loadLogsEvents(undefined, true)} disabled={busy}>{t("applyFilters")}</Button></>}
@@ -167,14 +182,14 @@ export function LogsEventsPage({ t, canManageRetention = false }: { t: TFunction
                   {activeTab === "logs" && <div className="observability-filter-row">
                     <ObservabilityMcpSelector value={selectedScope} onChange={changeScope} zh={zh} disabled={busy} />
                     <ObservabilityMcpSelector value={logFilters.tool_id || ""} serverId={selectedScope} onChange={tool_id => setLogFilters(current => ({ ...current, tool_id: tool_id || undefined }))} zh={zh} disabled={busy} />
-                    <FilterSelect t={t} localize label={t("level")} value={logFilters.level || ALL_VALUE} options={LEVEL_OPTIONS} onChange={(value) => setLogFilters((current) => ({ ...current, level: fromSelectValue(value) }))} />
-                    <FilterInput label={t("keyword")} value={logFilters.keyword || ""} onChange={(value) => setLogFilters((current) => ({ ...current, keyword: value }))} placeholder="stderr / timeout / example-server" />
+                    <FilterSelect t={t} disabled={busy} localize label={t("level")} value={logFilters.level || ALL_VALUE} options={LEVEL_OPTIONS} onChange={(value) => setLogFilters((current) => ({ ...current, level: fromSelectValue(value) }))} />
+                    <FilterInput disabled={busy} label={t("keyword")} value={logFilters.keyword || ""} onChange={(value) => setLogFilters((current) => ({ ...current, keyword: value }))} onSubmit={() => void loadLogsEvents(undefined, true)} placeholder="stderr / timeout / example-server" />
 
-                    <FilterSelect t={t} label={t("eventType")} value={logFilters.event_type || ALL_VALUE} options={logEventTypes} onChange={(value) => setLogFilters((current) => ({ ...current, event_type: fromSelectValue(value) }))} allowCustom />
-                    <FilterSelect t={t} label={t("source")} value={logFilters.source || ALL_VALUE} options={logSources} onChange={(value) => setLogFilters((current) => ({ ...current, source: fromSelectValue(value) }))} allowCustom />
-                    <LimitSelect t={t} value={logFilters.limit || 80} onChange={(value) => setLogFilters((current) => ({ ...current, limit: value }))} />
+                    <FilterSelect t={t} disabled={busy} label={t("eventType")} value={logFilters.event_type || ALL_VALUE} options={logEventTypes} onChange={(value) => setLogFilters((current) => ({ ...current, event_type: fromSelectValue(value) }))} allowCustom />
+                    <FilterSelect t={t} disabled={busy} label={t("source")} value={logFilters.source || ALL_VALUE} options={logSources} onChange={(value) => setLogFilters((current) => ({ ...current, source: fromSelectValue(value) }))} allowCustom />
+                    <LimitSelect t={t} disabled={busy} value={logFilters.limit || 80} onChange={(value) => setLogFilters((current) => ({ ...current, limit: value }))} />
                   </div>}
-                  <LogTable filterKey={querySignature(applied.logs)} t={t} logs={logs} emptyLabel={emptyLabel} onSelect={setSelectedPayload} />
+                  <LogTable filterKey={`${querySignature(applied.logs)}:${resetVersion}`} t={t} logs={logs} emptyLabel={emptyLabel} onSelect={setSelectedPayload} />
                 </div>,
               },
               {
@@ -184,13 +199,13 @@ export function LogsEventsPage({ t, canManageRetention = false }: { t: TFunction
                 children: <div className="flex flex-col gap-3">
                   {activeTab === "events" && <div className="observability-filter-row">
                     <ObservabilityMcpSelector value={selectedScope} onChange={changeScope} zh={zh} disabled={busy} />
-                    <FilterInput label={t("keyword")} value={eventFilters.keyword || ""} onChange={(value) => setEventFilters((current) => ({ ...current, keyword: value }))} placeholder="gate.server.failed / gate.config" />
+                    <FilterInput disabled={busy} label={t("keyword")} value={eventFilters.keyword || ""} onChange={(value) => setEventFilters((current) => ({ ...current, keyword: value }))} onSubmit={() => void loadLogsEvents(undefined, true)} placeholder="gate.server.failed / gate.config" />
 
-                    <FilterSelect t={t} label={t("eventType")} value={eventFilters.event_type || ALL_VALUE} options={eventTypes} onChange={(value) => setEventFilters((current) => ({ ...current, event_type: fromSelectValue(value) }))} allowCustom />
-                    <FilterSelect t={t} label={t("source")} value={eventFilters.source || ALL_VALUE} options={eventSources} onChange={(value) => setEventFilters((current) => ({ ...current, source: fromSelectValue(value) }))} allowCustom />
-                    <LimitSelect t={t} value={eventFilters.limit || 80} onChange={(value) => setEventFilters((current) => ({ ...current, limit: value }))} />
+                    <FilterSelect t={t} disabled={busy} label={t("eventType")} value={eventFilters.event_type || ALL_VALUE} options={eventTypes} onChange={(value) => setEventFilters((current) => ({ ...current, event_type: fromSelectValue(value) }))} allowCustom />
+                    <FilterSelect t={t} disabled={busy} label={t("source")} value={eventFilters.source || ALL_VALUE} options={eventSources} onChange={(value) => setEventFilters((current) => ({ ...current, source: fromSelectValue(value) }))} allowCustom />
+                    <LimitSelect t={t} disabled={busy} value={eventFilters.limit || 80} onChange={(value) => setEventFilters((current) => ({ ...current, limit: value }))} />
                   </div>}
-                  <EventTable filterKey={querySignature(applied.events)} t={t} events={events} emptyLabel={emptyLabel} onSelect={setSelectedPayload} />
+                  <EventTable filterKey={`${querySignature(applied.events)}:${resetVersion}`} t={t} events={events} emptyLabel={emptyLabel} onSelect={setSelectedPayload} />
                 </div>,
               },
             ]}
@@ -208,18 +223,18 @@ export function LogsEventsPage({ t, canManageRetention = false }: { t: TFunction
   )
 }
 
-function FilterInput({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (value: string) => void; placeholder?: string }) {
-  return <label className="gate-form-row"><span className="gate-form-label">{label}</span><span className="gate-form-control"><Input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} /></span></label>
+function FilterInput({ label, value, onChange, onSubmit, disabled, placeholder }: { label: string; value: string; onChange: (value: string) => void; onSubmit?: () => void; disabled?: boolean; placeholder?: string }) {
+  return <label className="gate-form-row"><span className="gate-form-label">{label}</span><span className="gate-form-control"><Input disabled={disabled} value={value} onChange={(event) => onChange(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && onSubmit) { event.preventDefault(); onSubmit() } }} placeholder={placeholder} /></span></label>
 }
 
-function FilterSelect({ t, label, value, options, onChange, allowCustom = false, localize = false }: { t: TFunction; label: string; value: string; options: string[]; onChange: (value: string) => void; allowCustom?: boolean; localize?: boolean }) {
+function FilterSelect({ t, label, value, options, onChange, allowCustom = false, localize = false, disabled = false }: { t: TFunction; label: string; value: string; options: string[]; onChange: (value: string) => void; allowCustom?: boolean; localize?: boolean; disabled?: boolean }) {
   const visibleOptions = value !== ALL_VALUE && !options.includes(value) && allowCustom ? [value, ...options] : options
-  if (localize) return <div className="gate-form-row observability-choice-field"><span className="gate-form-label">{label}</span><div className="gate-form-control"><FilterRadio label={label} hideLabel value={value} onChange={onChange} options={[{ value: ALL_VALUE, label: t("all") }, ...visibleOptions.map(option => ({ value: option, label: localizeStatus(t, option) }))]} /></div></div>
-  return <label className="gate-form-row"><span className="gate-form-label">{label}</span><span className="gate-form-control"><Select value={value} onValueChange={onChange}><SelectTrigger aria-label={label}><SelectValue /></SelectTrigger><SelectContent><SelectItem value={ALL_VALUE}>{t("all")}</SelectItem>{visibleOptions.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}</SelectContent></Select></span></label>
+  if (localize) return <div className="gate-form-row observability-choice-field"><span className="gate-form-label">{label}</span><div className="gate-form-control"><FilterRadio label={label} hideLabel value={value} disabled={disabled} onChange={onChange} options={[{ value: ALL_VALUE, label: t("all") }, ...visibleOptions.map(option => ({ value: option, label: localizeStatus(t, option) }))]} /></div></div>
+  return <label className="gate-form-row"><span className="gate-form-label">{label}</span><span className="gate-form-control"><Select disabled={disabled} value={value} onValueChange={onChange}><SelectTrigger aria-label={label}><SelectValue /></SelectTrigger><SelectContent><SelectItem value={ALL_VALUE}>{t("all")}</SelectItem>{visibleOptions.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}</SelectContent></Select></span></label>
 }
 
-function LimitSelect({ t, value, onChange }: { t: TFunction; value: number; onChange: (value: number) => void }) {
-  return <div className="gate-form-row observability-choice-field"><span className="gate-form-label">{t("limit")}</span><div className="gate-form-control"><FilterRadio label={t("limit")} hideLabel value={String(value)} onChange={next => onChange(Number(next))} options={LIMIT_OPTIONS.map(option => ({ value: String(option), label: option }))} /></div></div>
+function LimitSelect({ t, value, onChange, disabled = false }: { t: TFunction; value: number; onChange: (value: number) => void; disabled?: boolean }) {
+  return <div className="gate-form-row observability-choice-field"><span className="gate-form-label">{t("limit")}</span><div className="gate-form-control"><FilterRadio label={t("limit")} hideLabel disabled={disabled} value={String(value)} onChange={next => onChange(Number(next))} options={LIMIT_OPTIONS.map(option => ({ value: String(option), label: option }))} /></div></div>
 }
 
 function EventTable({ t, events, emptyLabel, onSelect, filterKey }: { filterKey: string; emptyLabel: string; t: TFunction; events: ObservabilityEvent[]; onSelect: (value: unknown) => void }) {
@@ -230,7 +245,7 @@ function EventTable({ t, events, emptyLabel, onSelect, filterKey }: { filterKey:
   // 为末列保留可读宽度；窄屏或拖宽其他列时在表格内横向滚动。
   const minWidth = widths.created_at + widths.type + widths.source + 200
   return <RemainingList>
-    <ListViewport viewport={viewport} label={t("toolShowing")} actions={false}><Table className="table-fixed" style={{ minWidth }}><ColGroup order={["created_at", "type", "source", "subject_id"]} widths={widths} /><TableHeader><TableRow>
+    <ListViewport viewport={viewport} label={t("events")} actions={false}><Table className="table-fixed" style={{ minWidth }}><ColGroup order={["created_at", "type", "source", "subject_id"]} widths={widths} /><TableHeader><TableRow>
       <SortHead label={t("time")} sortKey="created_at" activeKey={sortKey} dir={sortDir} onSort={toggleSort} onResizeStart={startResize("created_at")} />
       <SortHead label={t("eventType")} sortKey="type" activeKey={sortKey} dir={sortDir} onSort={toggleSort} onResizeStart={startResize("type")} />
       <SortHead label={t("source")} sortKey="source" activeKey={sortKey} dir={sortDir} onSort={toggleSort} onResizeStart={startResize("source")} />
@@ -247,7 +262,7 @@ function LogTable({ t, logs, emptyLabel, onSelect, filterKey }: { filterKey: str
   const { widths, startResize } = useColumnWidths("lingshu-gate-cols-logs", { created_at: 170, level: 100, server_id: 120, event_type: 150 })
   const minWidth = widths.created_at + widths.level + widths.server_id + widths.event_type + 240
   return <RemainingList>
-    <ListViewport viewport={viewport} label={t("toolShowing")} actions={false}><Table className="table-fixed" style={{ minWidth }}><ColGroup order={["created_at", "level", "server_id", "event_type", "message"]} widths={widths} /><TableHeader><TableRow>
+    <ListViewport viewport={viewport} label={t("logRows")} actions={false}><Table className="table-fixed" style={{ minWidth }}><ColGroup order={["created_at", "level", "server_id", "event_type", "message"]} widths={widths} /><TableHeader><TableRow>
       <SortHead label={t("time")} sortKey="created_at" activeKey={sortKey} dir={sortDir} onSort={toggleSort} onResizeStart={startResize("created_at")} />
       <SortHead label={t("level")} sortKey="level" activeKey={sortKey} dir={sortDir} onSort={toggleSort} onResizeStart={startResize("level")} />
       <SortHead label={t("serverId")} sortKey="server_id" activeKey={sortKey} dir={sortDir} onSort={toggleSort} onResizeStart={startResize("server_id")} />

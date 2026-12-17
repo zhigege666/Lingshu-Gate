@@ -33,9 +33,9 @@
 .access-role-status[data-enabled="true"] { color: hsl(var(--success)); }
 .access-role-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .access-role-count { margin-top: var(--space-3); color: hsl(var(--muted-foreground)); font-size: 12px; }
-.access-role-tip { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: 6px; background: hsl(var(--accent)); font-size: 12px; color: hsl(var(--muted-foreground)); }
+.access-role-tip { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--accent)); font-size: 12px; color: hsl(var(--foreground)); }
 .access-role-tip > svg { width: 18px; height: 18px; flex-shrink: 0; color: hsl(var(--primary)); }
-.access-role-tip button { margin-left: auto; color: hsl(var(--primary)); }
+.access-role-tip button { margin-left: auto; color: hsl(var(--foreground)); }
 .access-role-detail { position: sticky; top: 88px; min-width: 0; max-height: calc(100dvh - 108px); overflow-y: auto; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); padding: 0 var(--panel-padding) var(--panel-padding); }
 .access-role-detail-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) 0; border-bottom: 1px solid hsl(var(--border)); }
 .access-role-detail-header h2 { font-size: 16px; font-weight: 600; }

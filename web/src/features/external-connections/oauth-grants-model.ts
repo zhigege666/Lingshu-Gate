@@ -9,7 +9,7 @@ export function grantState(grant: OAuthGrant, now: number): string {
 export function filterGrants(grants: OAuthGrant[], filter: GrantFilter, query: string, now: number): OAuthGrant[] {
   const q = query.trim().toLocaleLowerCase()
   return grants.filter(grant => (filter === "all" || grantState(grant, now) === filter) && (!q ||
-    `${grant.client_name} ${grant.client_id} ${grant.id} ${grant.tools.map(tool => `${tool.name} ${tool.id} ${tool.server_name || ""} ${tool.server_id}`).join(" ")}`.toLocaleLowerCase().includes(q)))
+    `${grant.client_name} ${grant.client_id} ${grant.id} ${(grant.server_policies || []).map(policy => policy.server_id).join(" ")} ${grant.tools.map(tool => `${tool.name} ${tool.id} ${tool.server_name || ""} ${tool.server_id}`).join(" ")}`.toLocaleLowerCase().includes(q)))
 }
 export function utcGrantTime(seconds?: number): string | null {
   if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return null

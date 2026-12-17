@@ -39,7 +39,14 @@ type DeploymentRecordsTableProps = {
 export function DeploymentRecordsTable({ deployments, busy, selectedDeploymentId, onSelect, onDetail, onRollback, onDelete, t }: DeploymentRecordsTableProps) {
   const [query, setQuery] = useState("")
   const [status, setStatus] = useState("")
-  const filtered = useMemo(() => deployments.filter(row => (!status || row.status === status) && JSON.stringify(row).toLowerCase().includes(query.trim().toLowerCase())), [deployments, query, status])
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    return deployments.filter((row) => {
+      if (status && row.status !== status) return false
+      if (!needle) return true
+      return `${row.id} ${row.build_id} ${row.server_id} ${row.status}`.toLowerCase().includes(needle)
+    })
+  }, [deployments, query, status])
   const { pageRows, page, setPage, total, sortKey, sortDir, toggleSort } = usePagedSorted(filtered, { filterKey: JSON.stringify([query, status]), pageSize: 10, initialSortKey: "created_at", getSortValue: sortValue })
   const tx = (key: string) => buildPageText(t, key)
 

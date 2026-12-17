@@ -42,7 +42,15 @@ type BuildRecordsTableProps = {
 export function BuildRecordsTable({ builds, busy, selectedBuildId, canRequestStop, onShowBuild, onLoadLogs, onRequestStop, onDeploy, onRetry, onDelete, t }: BuildRecordsTableProps) {
   const [query, setQuery] = useState("")
   const [status, setStatus] = useState("")
-  const filtered = useMemo(() => builds.filter(row => (!status || row.status === status) && JSON.stringify(row).toLowerCase().includes(query.trim().toLowerCase())), [builds, query, status])
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    return builds.filter((row) => {
+      if (status && row.status !== status) return false
+      if (!needle) return true
+      const managers = row.steps?.map(step => step.package_manager ? `${step.package_manager.name}@${step.package_manager.version}` : "").filter(Boolean).join(" ") || ""
+      return `${row.id} ${row.upload_id} ${row.runtime} ${row.status} ${row.entrypoint || ""} ${managers}`.toLowerCase().includes(needle)
+    })
+  }, [builds, query, status])
   const { pageRows, page, setPage, total, sortKey, sortDir, toggleSort } = usePagedSorted(filtered, { filterKey: JSON.stringify([query, status]), pageSize: 10, initialSortKey: "created_at", getSortValue: sortValue })
   const { widths, startResize } = useColumnWidths("lingshu-gate-cols-builds", { id: 200, runtime: 110, status: 120, created_at: 170, updated_at: 170 })
   const tx = (key: string) => buildPageText(t, key)
@@ -85,7 +93,7 @@ export function BuildRecordsTable({ builds, busy, selectedBuildId, canRequestSto
                 <ActionMenuItem onClick={() => onShowBuild(build)}>{tx("view")}</ActionMenuItem>
                 <ActionMenuItem onClick={() => onLoadLogs(build)}>{tx("viewLogs")}</ActionMenuItem>
                 {canRequestStop(build) ? <ActionMenuItem disabled={busy} onClick={() => onRequestStop(build.id)}>{t("requestStop")}</ActionMenuItem> : null}
-                {build.status === "success" ? <ActionMenuItem disabled={busy} onClick={() => onDeploy(build.id)}>{t("deployBuild")}</ActionMenuItem> : null}
+                {build.status === "success" ? <ActionMenuItem disabled={busy} onClick={() => onDeploy(build.id)}>{t("uploads") === "项目上传" ? "配置并部署" : "Configure & deploy"}</ActionMenuItem> : null}
                 {RETRYABLE_BUILD_STATUSES.has(build.status) ? <ActionMenuItem disabled={busy} onClick={() => onRetry(build)}>{tx("retryBuild")}</ActionMenuItem> : null}
                 <ActionMenuItem destructive disabled={busy || ACTIVE_BUILD_STATUSES.has(build.status)} onClick={() => onDelete(build)}>{tx("deleteRecord")}</ActionMenuItem>
               </ActionMenu>

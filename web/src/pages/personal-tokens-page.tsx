@@ -107,6 +107,7 @@ export function PersonalTokensPage({ locale, t }: { locale: Locale; t: TFunction
   const [scopes, setScopes] = useState<string[]>(["tools.read"])
   const [expiresAt, setExpiresAt] = useState("")
   const [newToken, setNewToken] = useState<string | null>(null)
+  const [tokenCopied, setTokenCopied] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
@@ -116,7 +117,8 @@ export function PersonalTokensPage({ locale, t }: { locale: Locale; t: TFunction
   const { confirm, confirmDialog } = useConfirm(t)
 
   const draft = JSON.stringify(editingToken ? { scopes: [...scopes].sort() } : { name, scopes: [...scopes].sort(), expiresAt })
-  const closeEditor = useDraftCloseGuard({ dirty: !newToken && draft !== baseline.current, pending: busy, locale, confirm, onClose: () => { setDialogOpen(false); setNewToken(null); setFormError(null) } })
+  const editorDirty = newToken ? !tokenCopied : draft !== baseline.current
+  const closeEditor = useDraftCloseGuard({ dirty: editorDirty, pending: busy, locale, confirm, onClose: () => { setDialogOpen(false); setNewToken(null); setTokenCopied(false); setFormError(null) } })
   const availableScopes = useMemo(() => getAvailableTokenScopes(user), [user])
   const scopeOptions = useMemo(
     () => getTokenScopeOptions(availableScopes, editingToken?.scopes),
@@ -135,7 +137,7 @@ export function PersonalTokensPage({ locale, t }: { locale: Locale; t: TFunction
   }, [tokens, query, locale])
   const paging = useListPage(filteredRecords, query)
 
-  usePageRefresh(load, busy)
+  usePageRefresh(load, busy || dialogOpen)
   useEffect(() => { void load() }, [])
 
   async function load() {
@@ -161,6 +163,7 @@ export function PersonalTokensPage({ locale, t }: { locale: Locale; t: TFunction
     setScopes(initialScopes)
     setExpiresAt("")
     setNewToken(null)
+    setTokenCopied(false)
     setDialogOpen(true)
   }
 
@@ -171,6 +174,7 @@ export function PersonalTokensPage({ locale, t }: { locale: Locale; t: TFunction
     setEditingToken(token)
     setScopes([...token.scopes])
     setNewToken(null)
+    setTokenCopied(false)
     setDialogOpen(true)
   }
 
@@ -186,6 +190,7 @@ export function PersonalTokensPage({ locale, t }: { locale: Locale; t: TFunction
         expires_at: expiresAt ? new Date(expiresAt).toISOString() : null,
       })
       setNewToken(result.token)
+      setTokenCopied(false)
       setMessage(`${t("saved")}: ${result.name}`)
       await load()
     } catch (err) {
@@ -222,6 +227,8 @@ export function PersonalTokensPage({ locale, t }: { locale: Locale; t: TFunction
     if (!newToken) return
     try {
       await navigator.clipboard.writeText(newToken)
+      setTokenCopied(true)
+      setFormError(null)
       setMessage(c.copied)
     } catch {
       setFormError(c.copyFailed)
@@ -232,6 +239,8 @@ export function PersonalTokensPage({ locale, t }: { locale: Locale; t: TFunction
     if (!newToken) return
     try {
       await navigator.clipboard.writeText(clientConfiguration(browserClientSettings(window.location.origin), newToken))
+      setTokenCopied(true)
+      setFormError(null)
       setMessage(c.copied)
     } catch {
       setFormError(c.copyFailed)
@@ -240,15 +249,16 @@ export function PersonalTokensPage({ locale, t }: { locale: Locale; t: TFunction
 
   async function revoke(token: PersonalToken) {
     if (busy || saving.current) return
-    if (!(await confirm({ title: c.revoke, description: `${token.name} · ${token.token_prefix}`, destructive: true }))) return
-    setBusy(true)
-    setError(null)
+    saving.current = true
     try {
+      if (!(await confirm({ title: c.revoke, description: `${token.name} · ${token.token_prefix}`, destructive: true }))) return
+      setBusy(true)
+      setError(null)
       await api.revokePersonalToken(token.id)
       setMessage(`${c.revoked}: ${token.name}`)
       await load()
     } catch (err) { setError(err instanceof Error ? err.message : String(err)) }
-    finally { setBusy(false) }
+    finally { saving.current = false; setBusy(false) }
   }
 
   const activeCount = tokens.filter((token) => tokenStatus(token) === "active").length
@@ -294,7 +304,7 @@ export function PersonalTokensPage({ locale, t }: { locale: Locale; t: TFunction
         </CardContent>
       </Card>
 
-      <FormDialog dirty={!newToken && draft !== baseline.current} open={dialogOpen} onClose={() => void closeEditor()} title={editingToken ? c.editScopes : c.newToken} description={editingToken ? `${editingToken.name} · ${editingToken.token_prefix}` : undefined} closeLabel={t("close")} pending={busy} error={formError} className="max-w-3xl"
+      <FormDialog dirty={editorDirty} open={dialogOpen} onClose={() => void closeEditor()} title={editingToken ? c.editScopes : c.newToken} description={editingToken ? `${editingToken.name} · ${editingToken.token_prefix}` : undefined} closeLabel={t("close")} pending={busy} error={formError} className="max-w-3xl"
         footer={newToken ? <><Button variant="outline" disabled={busy} onClick={() => void closeEditor()}>{t("close")}</Button><Button variant="outline" onClick={() => void copyToken()}><Copy />{c.copyToken}</Button><Button onClick={() => void copyConfiguration()}><Copy />{c.copyConfiguration}</Button></> : <><Button variant="outline" disabled={busy} onClick={() => void closeEditor()}>{t("cancel")}</Button><Button type="submit" form="personal-token-editor" disabled={busy || scopes.length === 0 || (!editingToken && !name.trim())}>{editingToken ? c.saveScopes : c.create}</Button></>}>
         {newToken ? <Alert><AlertDescription><p className="mb-2 font-medium">{c.tokenOnce}</p><code className="block break-all rounded-md bg-muted p-3 text-xs">{newToken}</code></AlertDescription></Alert> : <form id="personal-token-editor" className="flex flex-col gap-4" onSubmit={event => { event.preventDefault(); void (editingToken ? updateScopes() : create()) }}>
               {!editingToken && <div className="flex flex-col gap-2"><Label htmlFor="token-name">{c.name}</Label><Input id="token-name" disabled={busy} value={name} onChange={(event) => setName(event.target.value)} /></div>}

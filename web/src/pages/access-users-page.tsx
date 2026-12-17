@@ -113,6 +113,10 @@ export function AccessUsersPage({ locale, t }: { locale: Locale; t: TFunction })
   const createBaseline = useRef("")
   const editBaseline = useRef("")
   const saving = useRef(false)
+  const createTrigger = useRef<HTMLButtonElement>(null)
+  const editTrigger = useRef<HTMLElement | null>(null)
+  const createFocusPending = useRef(false)
+  const editFocusPending = useRef(false)
   const { confirm, confirmDialog } = useConfirm(t)
 
   const createDraft = JSON.stringify({ username, password, createDisplayName, createStatus, createRoleCodes: [...createRoleCodes].sort(), mustChangePassword })
@@ -129,8 +133,20 @@ export function AccessUsersPage({ locale, t }: { locale: Locale; t: TFunction })
 
   const paging = useListPage(visibleUsers, JSON.stringify([query, statusFilter]))
 
-  usePageRefresh(load, busy)
+  usePageRefresh(load, busy || createOpen || selected !== null)
   useEffect(() => { void load() }, [])
+  useEffect(() => {
+    if (!busy && !createOpen && createFocusPending.current) {
+      createFocusPending.current = false
+      if (createTrigger.current?.isConnected && !createTrigger.current.disabled) createTrigger.current.focus()
+    }
+  }, [busy, createOpen])
+  useEffect(() => {
+    if (!busy && selected === null && editFocusPending.current) {
+      editFocusPending.current = false
+      if (editTrigger.current?.isConnected && !(editTrigger.current as HTMLButtonElement).disabled) editTrigger.current.focus()
+    }
+  }, [busy, selected])
 
   async function load() {
     setBusy(true)
@@ -146,8 +162,10 @@ export function AccessUsersPage({ locale, t }: { locale: Locale; t: TFunction })
     }
   }
 
-  function edit(user: AccessUser) {
+  function edit(user: AccessUser, trigger?: HTMLElement | null) {
     if (busy) return
+    editTrigger.current = trigger || (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    editFocusPending.current = false
     setFormError(null)
     editBaseline.current = JSON.stringify({ displayName: user.display_name || "", status: user.status, roleCodes: [...(user.roles.length ? user.roles : [user.role])].sort() })
     setSelected(user)
@@ -158,6 +176,7 @@ export function AccessUsersPage({ locale, t }: { locale: Locale; t: TFunction })
 
   function openCreate() {
     if (busy) return
+    createFocusPending.current = false
     setFormError(null)
     const initialRoles = [roles.find(role => role.code === "viewer")?.code || roles[0]?.code || "viewer"]
     createBaseline.current = JSON.stringify({ username: "", password: "", createDisplayName: "", createStatus: "active", createRoleCodes: initialRoles, mustChangePassword: true })
@@ -248,19 +267,19 @@ export function AccessUsersPage({ locale, t }: { locale: Locale; t: TFunction })
         toolbar={<PageToolbar query={query} onQueryChange={setQuery} placeholder={c.search} resultCount={visibleUsers.length} resultLabel={c.title} clearLabel={t("clearSearch")} resetFilters={{ label: t("resetFilters"), disabled: !query && statusFilter === "__all", onReset: () => { setQuery(""); setStatusFilter("__all") } }}>
           <FilterRadio label={c.statusFilter} value={statusFilter} onChange={setStatusFilter} options={[{value:"__all",label:t("all")},{value:"pending",label:`${c.pending} (${statusCounts.pending})`},{value:"active",label:`${c.active} (${statusCounts.active})`},{value:"disabled",label:`${c.disabled} (${statusCounts.disabled})`}]} />
         </PageToolbar>}
-        actions={<Button onClick={openCreate} disabled={busy}><Plus />{c.newUser}</Button>}
+        actions={<Button ref={createTrigger} onClick={openCreate} disabled={busy}><Plus />{c.newUser}</Button>}
       />
       {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription><Button variant="outline" size="sm" className="mt-2" disabled={busy} onClick={() => void load()}>{t("refresh")}</Button></Alert>}
       <Card>
         <CardContent className="flex flex-col gap-3 p-3 md:p-4">
           <RemainingList className="rounded-lg border">
-            <ListViewport viewport={paging.viewport} label={t("toolShowing")}>
+            <ListViewport viewport={paging.viewport} label={c.title}>
             <Table>
               <TableHeader><TableRow><TableHead>{c.account}</TableHead><TableHead>{t("status")}</TableHead><TableHead>{c.roles}</TableHead><TableHead>{c.registeredAt}</TableHead><TableHead>{t("actions")}</TableHead></TableRow></TableHeader>
               <TableBody>
                 {visibleUsers.length === 0 ? <TableEmptyRow colSpan={5} title={busy ? t("loadingData") : error ? t("error") : query.trim() || statusFilter !== "__all" ? t("noMatchingRecords") : c.noUsers} /> : paging.items.map((user) => (
                   <TableRow key={user.id} className="cursor-pointer" onClick={() => edit(user)}>
-                    <TableCell><button type="button" className="text-left font-medium text-primary underline-offset-4 hover:underline focus-visible:underline" disabled={busy} onClick={() => edit(user)}>{user.display_name || user.username}</button><div className="text-xs text-muted-foreground">@{user.username}</div></TableCell>
+                    <TableCell><button type="button" className="text-left font-medium text-primary underline-offset-4 hover:underline focus-visible:underline" disabled={busy} onClick={event => { event.stopPropagation(); edit(user, event.currentTarget) }}>{user.display_name || user.username}</button><div className="text-xs text-muted-foreground">@{user.username}</div></TableCell>
                     <TableCell><UserStatusBadge status={user.status} labels={c} /></TableCell>
                     <TableCell><div className="flex flex-wrap gap-1">{user.roles.map((role) => <Badge key={role} variant="outline">{role}</Badge>)}</div></TableCell>
                     <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{formatDateTime(user.created_at)}</TableCell>
@@ -281,7 +300,7 @@ export function AccessUsersPage({ locale, t }: { locale: Locale; t: TFunction })
         </CardContent>
       </Card>
 
-      <FormDialog dirty={createDraft !== createBaseline.current} open={createOpen} onClose={() => void closeCreate()} title={c.newUser} description={c.createHint} closeLabel={t("close")} pending={busy} error={formError} className="max-w-2xl"
+      <FormDialog dirty={createDraft !== createBaseline.current} open={createOpen} onClose={() => void closeCreate()} onCloseAutoFocus={event => { event.preventDefault(); createFocusPending.current = true }} title={c.newUser} description={c.createHint} closeLabel={t("close")} pending={busy} error={formError} className="max-w-2xl"
         footer={<><Button variant="outline" disabled={busy} onClick={() => void closeCreate()}>{t("cancel")}</Button><Button type="submit" form="create-user-editor" disabled={busy || !username.trim() || password.length < 8 || createRoleCodes.length === 0}><UserPlus />{c.createUser}</Button></>}>
         <form id="create-user-editor" className="flex flex-col gap-4" onSubmit={event => { event.preventDefault(); void createUser() }}>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -301,10 +320,10 @@ export function AccessUsersPage({ locale, t }: { locale: Locale; t: TFunction })
                 </label>)}
               </div>
             </div>
-            <div className="flex items-center justify-between rounded-lg border bg-muted/20 p-3"><Label htmlFor="new-user-must-change-password" help={c.passwordHint} helpLabel={c.mustChangePassword} helpId="new-user-must-change-password-hint" zh={locale === "zh-CN"}>{c.mustChangePassword}</Label><Switch id="new-user-must-change-password" aria-label={c.mustChangePassword} aria-describedby="new-user-must-change-password-hint" disabled={busy} checked={mustChangePassword} onCheckedChange={setMustChangePassword} /></div>
+            <div className="flex items-center justify-between rounded-lg border bg-muted/20 p-3"><Label htmlFor="new-user-must-change-password" help={locale === "zh-CN" ? "勾选后，用户首次使用初始密码登录时必须先修改密码。" : "Requires changing the initial password on first sign-in."} helpLabel={c.mustChangePassword} helpId="new-user-must-change-password-hint" zh={locale === "zh-CN"}>{c.mustChangePassword}</Label><Switch id="new-user-must-change-password" aria-label={c.mustChangePassword} aria-describedby="new-user-must-change-password-hint" disabled={busy} checked={mustChangePassword} onCheckedChange={setMustChangePassword} /></div>
         </form>
       </FormDialog>
-      <FormDialog dirty={editDraft !== editBaseline.current} open={selected !== null} onClose={() => void closeEdit()} title={c.edit} description={selected ? `@${selected.username}` : ""} closeLabel={t("close")} pending={busy} error={formError} className="max-w-xl"
+      <FormDialog dirty={editDraft !== editBaseline.current} open={selected !== null} onClose={() => void closeEdit()} onCloseAutoFocus={event => { event.preventDefault(); editFocusPending.current = true }} title={c.edit} description={selected ? `@${selected.username}` : ""} closeLabel={t("close")} pending={busy} error={formError} className="max-w-xl"
         footer={<><Button variant="outline" disabled={busy} onClick={() => void closeEdit()}>{t("cancel")}</Button><Button type="submit" form="edit-user-editor" disabled={busy || roleCodes.length === 0}><ShieldCheck />{c.save}</Button></>}>
         <form id="edit-user-editor" className="flex flex-col gap-4" onSubmit={event => { event.preventDefault(); if (selected) void update(selected) }}>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -336,5 +355,5 @@ function UserStatusBadge({ status, labels }: { status: AccessUser["status"]; lab
 }
 
 function Field({ label, id, help, helpId, zh, children }: { label: string; id: string; help?: React.ReactNode; helpId?: string; zh?: boolean; children: React.ReactNode }) {
-  return <div className="authorization-field"><Label htmlFor={id} help={help} helpLabel={label} helpId={helpId} zh={zh}>{label}</Label><div className="authorization-field-control">{children}</div></div>
+  return <div className="gate-form-row"><Label className="gate-form-label" htmlFor={id} help={help} helpLabel={label} helpId={helpId} zh={zh}>{label}</Label><div className="gate-form-control">{children}</div></div>
 }

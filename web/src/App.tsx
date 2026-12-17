@@ -13,7 +13,7 @@ import {
 import { useAuth } from "@/components/auth-gate"
 import { gateVersionText } from "@/features/gate-version"
 import { createMcpConfigTemplate } from "@/features/mcp-config/model"
-import { configurationApplyResultError } from "@/features/servers/configuration-result"
+import { configurationApplyResultError, configurationResultError } from "@/features/servers/configuration-result"
 import { RouteErrorBoundary, RouteLoadingFallback } from "@/components/route-boundary"
 import { useConfirm } from "@/components/confirm-dialog"
 import { HighlightText } from "@/components/highlight-text"
@@ -120,6 +120,8 @@ export default function App() {
   const [toolsError, setToolsError] = useState<string | null>(null)
   const [configs, setConfigs] = useState<McpConfig[]>([])
   const [configErrors, setConfigErrors] = useState<string[]>([])
+  const [configsLoadError, setConfigsLoadError] = useState<string | null>(null)
+  const [diagnosticsLoadError, setDiagnosticsLoadError] = useState<string | null>(null)
   const [selectedConfigId, setSelectedConfigId] = useState("")
   const [selectedConfigDigest, setSelectedConfigDigest] = useState<string | undefined>()
   const [configText, setConfigText] = useState(() => prettyJson(createMcpConfigTemplate()))
@@ -162,17 +164,23 @@ export default function App() {
         if (active) { setServersError(detail(reason)); setLoadErrors([detail(reason)]) }
       }))
     }
-    if (view === "configs" && canManageOperations) reads.push(api.configs().then(data => {
-      if (active) { setConfigs(data.configs); setConfigErrors(data.errors) }
-    }).catch(reason => { if (active) setError(detail(reason)) }))
-    if (view === "diagnostics" && canManageOperations) reads.push(api.diagnostics().then(data => {
-      if (active) setDiagnostics(data)
-    }).catch(reason => { if (active) setError(detail(reason)) }))
-    if (!canManageOperations) { setDiagnostics(null); setServers([]); setServersLoaded(false); setServersError(null); setLoadErrors([]); setConfigs([]); setConfigErrors([]) }
+    if (view === "configs" && canManageOperations) {
+      setConfigsLoadError(null)
+      reads.push(api.configs().then(data => {
+        if (active) { setConfigs(data.configs); setConfigErrors(data.errors); setConfigsLoadError(null) }
+      }).catch(reason => { if (active) { setConfigsLoadError(detail(reason)); setError(detail(reason)) } }))
+    }
+    if (view === "diagnostics" && canManageOperations) {
+      setDiagnosticsLoadError(null)
+      reads.push(api.diagnostics().then(data => {
+        if (active) { setDiagnostics(data); setDiagnosticsLoadError(null) }
+      }).catch(reason => { if (active) { setDiagnosticsLoadError(detail(reason)); setError(detail(reason)) } }))
+    }
+    if (!canManageOperations) { setDiagnostics(null); setDiagnosticsLoadError(null); setServers([]); setServersLoaded(false); setServersError(null); setLoadErrors([]); setConfigs([]); setConfigErrors([]); setConfigsLoadError(null) }
     setSharedLoading(reads.length > 0)
     void Promise.allSettled(reads).finally(() => { if (active) setSharedLoading(false) })
     return () => { active = false }
-  }, [view, routeServerId, user.id, canManageOperations])
+  }, [view, user.id, canManageOperations])
   // Keep full-catalog reads on entry to a consuming route. Selecting another
   // service on the same route must not trigger another complete tool download.
   useEffect(() => {
@@ -285,9 +293,20 @@ export default function App() {
           setServersError(reason instanceof Error ? reason.message : String(reason)); throw reason
         }))
       }
-      if (view === "configs" && can("operations.manage")) reads.push(api.configs().then(data => { setConfigs(data.configs); setConfigErrors(data.errors) }))
-      if (view === "diagnostics" && can("operations.manage")) reads.push(api.diagnostics().then(setDiagnostics))
+      if (view === "configs" && can("operations.manage")) {
+        setConfigsLoadError(null)
+        reads.push(api.configs().then(data => { setConfigs(data.configs); setConfigErrors(data.errors); setConfigsLoadError(null) }).catch(reason => {
+          setConfigsLoadError(reason instanceof Error ? reason.message : String(reason)); throw reason
+        }))
+      }
+      if (view === "diagnostics" && can("operations.manage")) {
+        setDiagnosticsLoadError(null)
+        reads.push(api.diagnostics().then(data => { setDiagnostics(data); setDiagnosticsLoadError(null) }).catch(reason => {
+          setDiagnosticsLoadError(reason instanceof Error ? reason.message : String(reason)); throw reason
+        }))
+      }
       if (can("tools.read") && ["dashboard", "servers", "invoke", "tools"].includes(view)) {
+        setToolsError(null)
         reads.push(api.tools().then(data => { setTools(data); setToolsLoaded(true); setToolsError(null) }).catch(reason => {
           setToolsError(reason instanceof Error ? reason.message : String(reason)); throw reason
         }))
@@ -308,8 +327,10 @@ export default function App() {
     setSelectedConfigId(""); setSelectedConfigDigest(undefined); setConfigText(prettyJson(createMcpConfigTemplate())); setConfigEditorOpen(true)
   }
 
-  async function saveConfig(nextValue?: string, httpTrust: HttpTrustSaveOptions = {}) {
+  async function saveConfig(nextValue?: string, httpTrust: HttpTrustSaveOptions = {}, options: { apply?: boolean; start?: boolean } = {}) {
     const manifestText = nextValue || configText
+    const apply = Boolean(options.apply)
+    const start = Boolean(options.start)
     setBusy(true); setError(null)
     try {
       if (nextValue) setConfigText(nextValue)
@@ -330,10 +351,19 @@ export default function App() {
       // 一次性秘密不得继续留在编辑器状态或后续 Manifest 查询中。
       setConfigText(prettyJson(manifest))
       const response = selectedConfigId
-        ? await api.updateConfig(selectedConfigId, manifest, false, false, userCredentialValues, selectedConfigDigest, httpTrust)
-        : await api.createConfig(manifest, false, false, userCredentialValues, httpTrust)
-      if (response.config?.id !== String(manifest.id || selectedConfigId)) throw new Error(locale === "zh-CN" ? "保存结果未知，请刷新配置后核对。" : "Save result unknown. Refresh the configuration to reconcile.")
-      setMessage(`${locale === "zh-CN" ? "已保存，尚未应用到服务" : "Saved; not applied to the service"}: ${response.config.id}`)
+        ? await api.updateConfig(selectedConfigId, manifest, apply, start, userCredentialValues, selectedConfigDigest, httpTrust)
+        : await api.createConfig(manifest, apply, start, userCredentialValues, httpTrust)
+      const targetId = String(manifest.id || selectedConfigId)
+      if (response.config?.id !== targetId) throw new Error(locale === "zh-CN" ? "保存结果未知，请刷新配置后核对。" : "Save result unknown. Refresh the configuration to reconcile.")
+      if (apply) {
+        const outcomeError = configurationResultError(response, targetId, true, locale === "zh-CN")
+        if (outcomeError) throw new Error(outcomeError)
+      }
+      setMessage(`${apply
+        ? start
+          ? (locale === "zh-CN" ? "已保存并应用启动" : "Saved, applied, and started")
+          : (locale === "zh-CN" ? "已保存并应用" : "Saved and applied")
+        : (locale === "zh-CN" ? "已保存，尚未应用到服务" : "Saved; not applied to the service")}: ${response.config.id}`)
       setSelectedConfigId(String(response.config?.id || manifest.id || ""))
       setConfigEditorOpen(false)
       await refreshAll()
@@ -344,8 +374,8 @@ export default function App() {
     finally { setBusy(false) }
   }
 
-  async function deleteConfig(id: string) { if (!(await confirm({ title: t("confirmDeleteConfig"), description: id, destructive: true }))) return; setBusy(true); try { await api.deleteConfig(id); if (selectedConfigId === id) setSelectedConfigId(""); setMessage(`${t("deleted")}: ${id}`); await refreshAll() } catch (err) { setError(err instanceof Error ? err.message : String(err)) } finally { setBusy(false) } }
-  async function reloadConfigs() { setBusy(true); try { await api.reloadConfigs(); setMessage("configs reloaded"); await refreshAll() } catch (err) { setError(err instanceof Error ? err.message : String(err)) } finally { setBusy(false) } }
+  async function deleteConfig(id: string) { if (busy || !(await confirm({ title: t("confirmDeleteConfig"), description: id, destructive: true }))) return; setBusy(true); try { await api.deleteConfig(id); if (selectedConfigId === id) setSelectedConfigId(""); setMessage(`${t("deleted")}: ${id}`); await refreshAll() } catch (err) { setError(err instanceof Error ? err.message : String(err)) } finally { setBusy(false) } }
+  async function reloadConfigs() { if (busy) return; setBusy(true); try { await api.reloadConfigs(); setMessage(locale === "zh-CN" ? "配置已重新加载" : "Configurations reloaded"); await refreshAll() } catch (err) { setError(err instanceof Error ? err.message : String(err)) } finally { setBusy(false) } }
   async function applyConfig(id: string) {
     if (busy || !(await confirm({ title: locale === "zh-CN" ? "应用配置并保持停止？" : "Apply configuration and leave stopped?", description: locale === "zh-CN" ? `${id}：此操作会停止并替换当前运行实例，不是热更新。应用后需另行启动。` : `${id}: This stops and replaces the current instance. It is not a hot update; start the service separately afterwards.`, destructive: true }))) return
     setBusy(true); setError(null)
@@ -371,7 +401,7 @@ export default function App() {
     } catch (err) { setError(err instanceof Error ? err.message : String(err)) }
     finally { setBusy(false) }
   }
-  async function runDiagnostics() { setBusy(true); try { setDiagnostics(await api.runDiagnostics()); setMessage("diagnostics completed") } catch (err) { setError(err instanceof Error ? err.message : String(err)) } finally { setBusy(false) } }
+  async function runDiagnostics() { if (busy) return; setBusy(true); setError(null); setDiagnosticsLoadError(null); try { setDiagnostics(await api.runDiagnostics()); setMessage(locale === "zh-CN" ? "诊断检查已完成" : "Diagnostics completed") } catch (err) { const msg = err instanceof Error ? err.message : String(err); setDiagnosticsLoadError(msg); setError(msg) } finally { setBusy(false) } }
 
   const { nav, navById, navGroups, canAccessView } = useConsoleNavigation({
     locale,
@@ -410,7 +440,7 @@ export default function App() {
             {view === "connectionInfrastructure" && <ConnectionInfrastructurePage locale={locale} t={t} />}
             {view === "nodeLinks" && <NodeLinksPage key={user.id} locale={locale} t={t} />}
             {view === "dashboard" && <DashboardPage health={health} healthError={healthError} servers={servers} serversLoaded={serversLoaded} serversError={serversError} tools={tools} principalId={user.id} globalRefreshId={dashboardRefreshId} onBusyChange={setDashboardBusy} operationsAllowed={can("operations.manage")} canReadAudit={can("audit.read")} canReadTools={can("tools.read")} toolsLoaded={toolsLoaded} toolsError={toolsError} t={t} />}
-            {view === "configs" && <ConfigsPage canManageCredentials={can("credentials.manage.system")} canManageHttpTrust={canManageHttpTrust} locale={locale} t={t} configs={configs} configErrors={configErrors} selectedConfigId={selectedConfigId} configText={configText} busy={busy || routeLoading} editorOpen={configEditorOpen} onCloseEditor={() => { if (!busy) { setConfigEditorOpen(false); setConfigText(prettyJson(createMcpConfigTemplate())) } }} onNewConfig={newConfig} onReloadConfigs={reloadConfigs} onEditConfig={editConfig} onApplyConfig={applyConfig} onDeleteConfig={deleteConfig} onConfigTextChange={setConfigText} onSaveConfig={saveConfig} />}
+            {view === "configs" && <ConfigsPage canManageCredentials={can("credentials.manage.system")} canManageHttpTrust={canManageHttpTrust} locale={locale} t={t} configs={configs} configErrors={configErrors} loadError={configsLoadError} selectedConfigId={selectedConfigId} configText={configText} busy={busy || routeLoading} editorOpen={configEditorOpen} onCloseEditor={() => { if (!busy) { setConfigEditorOpen(false); setConfigText(prettyJson(createMcpConfigTemplate())) } }} onNewConfig={newConfig} onReloadConfigs={reloadConfigs} onEditConfig={editConfig} onApplyConfig={applyConfig} onDeleteConfig={deleteConfig} onConfigTextChange={setConfigText} onSaveConfig={saveConfig} />}
             {view === "servers" && <ServersPage canManageCredentials={can("credentials.manage.system")} canManageGroups={canManageHttpTrust} canWriteGroups={canManageHttpTrust && can("tools.invoke")} canManageHttpTrust={canManageHttpTrust} initialServerId={routeServerId} locale={locale} t={t} servers={servers} loadErrors={loadErrors} busy={busy || routeLoading} visibleTools={toolsLoaded ? tools : null} toolsError={toolsError} canReadTools={can("tools.read")} canManageClassifications={can("classifications.manage")} onServerAction={serverAction} onRefresh={refreshCurrentPage} onNewConfig={newConfig} onNavigate={navigate} onInvoke={async toolId => { if (await navigate("invoke")) setSelectedToolId(toolId) }} />}
             {view === "builds" && <BuildsPage t={t} initialBuildId={routeBuildId} />}
             {view === "credentials" && <CredentialsPage locale={locale} t={t} />}
@@ -425,7 +455,7 @@ export default function App() {
             {view === "runtimeCache" && <RuntimeCachePage locale={locale} t={t} />}
             {view === "uploads" && <UploadsPage t={t} />}
             {view === "systemSettings" && <SystemSettingsPage t={t} />}
-            {view === "diagnostics" && <DiagnosticsPage diagnostics={diagnostics} t={t} busy={busy || routeLoading} onRefreshDiagnostics={async () => { setDiagnostics(await api.diagnostics()) }} onRunDiagnostics={runDiagnostics} />}
+            {view === "diagnostics" && <DiagnosticsPage diagnostics={diagnostics} loadError={diagnosticsLoadError} t={t} busy={busy || routeLoading} onRefreshDiagnostics={async () => { setDiagnosticsLoadError(null); try { setDiagnostics(await api.diagnostics()) } catch (err) { setDiagnosticsLoadError(err instanceof Error ? err.message : String(err)); throw err } }} onRunDiagnostics={runDiagnostics} />}
             {view === "tools" && <ToolsPage locale={locale} tools={tools} servers={servers} loading={!toolsLoaded && !toolsError} error={toolsError} t={t} viewState={toolCatalogView} onViewStateChange={setToolCatalogView} canManageArgumentPolicy={user.auth_type !== "disabled" && can("grants.manage")} onRefresh={() => void refreshCurrentPage()} onInvoke={async toolId => { if (await navigate("invoke")) setSelectedToolId(toolId) }} />}
             {view === "invoke" && <InvokePage locale={locale} t={t} tools={tools} servers={servers} toolsLoaded={toolsLoaded} toolsError={toolsError} selectedToolId={selectedToolId} onToolChange={setSelectedToolId} onLeaveStateChange={setLeaveState} onRefresh={refreshCurrentPage} />}
           </Suspense>

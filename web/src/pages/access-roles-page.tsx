@@ -155,7 +155,7 @@ export function AccessRolesPage({ locale, t }: { locale: Locale; t: TFunction })
     try {
       const saved = target && target !== "new" ? await api.updateAccessRole(target.id, payload) : await api.createAccessRole(payload)
       setRoles(current => current.some(item => item.id === saved.id) ? current.map(item => item.id === saved.id ? saved : item) : [...current, saved])
-      setFilters(emptyAccessFilters)
+      if (!target || target === "new") setFilters(emptyAccessFilters)
       setSelectedId(current => current === saved.id ? saved.id : null)
       setMessage(`${t("saved")}: ${saved.name}`)
       setEditingRole(null)
@@ -178,7 +178,7 @@ export function AccessRolesPage({ locale, t }: { locale: Locale; t: TFunction })
     try {
       const saved = target && target !== "new" ? await api.updatePermissionType(target.id, payload) : await api.createPermissionType(payload)
       setPermissionTypes(current => current.some(item => item.id === saved.id) ? current.map(item => item.id === saved.id ? saved : item) : [...current, saved])
-      setFilters(emptyAccessFilters)
+      if (!target || target === "new") setFilters(emptyAccessFilters)
       setSelectedId(current => current === saved.id ? saved.id : null)
       setMessage(`${t("saved")}: ${saved.name}`)
       setEditingType(null)
@@ -264,9 +264,9 @@ export function AccessRolesPage({ locale, t }: { locale: Locale; t: TFunction })
             <Button className="access-create" disabled={busy} onClick={() => roleMode ? openRole() : openType()}><Plus />{roleMode ? c.newRole : c.newType}</Button>
           </PageToolbar>
           <RemainingList>
-          <ListViewport viewport={paging.viewport} label={t("toolShowing")}>
+          <ListViewport viewport={paging.viewport} label={roleMode ? c.roles : c.permissionTypes}>
             <Table className="access-role-table">
-            <colgroup><col style={{ width: "20%" }} /><col style={{ width: roleMode ? "7%" : "12%" }} /><col style={{ width: roleMode ? "22%" : "17%" }} /><col style={{ width: "12%" }} /><col style={{ width: "11%" }} /><col style={{ width: "28%" }} /></colgroup>
+            <colgroup><col /><col style={{ width: roleMode ? "96px" : "12%" }} /><col style={{ width: roleMode ? "24%" : "17%" }} /><col style={{ width: "12%" }} /><col style={{ width: "11%" }} /><col style={{ width: "28%" }} /></colgroup>
             <TableHeader><TableRow>{(roleMode ? [c.roles, c.members, c.controlPermissions, c.source, t("status"), t("actions")] : [c.permissionTypes, c.baseLevel, c.references, c.source, t("status"), t("actions")]).map(label => <TableHead key={label} scope="col">{label}</TableHead>)}</TableRow></TableHeader>
             <TableBody>{visibleItems.length === 0 ? <TableEmptyRow colSpan={6} title={busy ? c.loading : error ? t("error") : (roleMode ? roles : permissionTypes).length ? c.noMatches : roleMode ? c.noRoles : c.noTypes} /> : paging.items.map(item => <TableRow key={item.id} data-state={selectedId === item.id ? "selected" : undefined}>
               <TableCell><button type="button" className="access-name" aria-label={`${c.view} ${item.name}`} onClick={() => viewItem(item)}>{"permissions" in item ? <Shield /> : <KeySquare />}<span><strong>{item.name}</strong><small title={item.code}>{item.code}</small></span></button></TableCell>
@@ -279,18 +279,18 @@ export function AccessRolesPage({ locale, t }: { locale: Locale; t: TFunction })
             </ListViewport>
             <ListPagination paging={paging} t={t} />
           <div className="access-role-count flex items-center gap-3"><span aria-live="polite">{c.total} {visibleItems.length} / {roleMode ? roles.length : permissionTypes.length} {c.items}</span></div>
-        <div className="access-role-tip"><Info /><span>{roleMode ? c.rolesHint : c.typesHint}</span><Button variant="ghost" size="sm" onClick={() => switchTab(roleMode ? "types" : "roles")}>{roleMode ? c.manageTypes : c.manageRoles}<ArrowRight /></Button></div>
+        <div className="access-role-tip"><Info /><span>{roleMode ? c.rolesHint : c.typesHint}</span><Button variant="outline" size="sm" onClick={() => switchTab(roleMode ? "types" : "roles")}>{roleMode ? c.manageTypes : c.manageRoles}<ArrowRight /></Button></div>
           </RemainingList>
         </section>
       </div>
       {selected && wideDetails && <aside className="access-role-detail" aria-label={roleMode ? c.roleDetails : c.typeDetails}><div className="access-role-detail-header"><h2>{roleMode ? c.roleDetails : c.typeDetails}</h2><Button variant="ghost" size="sm" aria-label={c.closeDetails} onClick={closeDetails}><X /></Button></div>{detailContent}</aside>}
     </div>
     <Dialog open={Boolean(selected && !wideDetails && !editingRole && !editingType)} onOpenChange={open => { if (!open) closeDetails() }}>
-      <DialogContent closeLabel={t("close")} className="left-auto right-0 top-0 h-dvh max-h-dvh w-full max-w-md translate-x-0 translate-y-0 rounded-none">
+      <DialogContent closeLabel={t("close")} className="max-w-lg">
         <DialogHeader><DialogTitle>{roleMode ? c.roleDetails : c.typeDetails}</DialogTitle><DialogDescription className="sr-only">{selected?.name}</DialogDescription></DialogHeader><DialogBody>{detailContent}</DialogBody>
       </DialogContent>
     </Dialog>
-    <FormDialog dirty={accessDraftChanged(roleForm, roleBaseline.current)} open={editingRole !== null} onClose={() => void closeEditor("roles")} title={editingRole === "new" ? c.newRole : c.editRole} description={c.roleDesc} closeLabel={t("cancel")} pending={busy} className="max-w-6xl access-role-editor-dialog" error={formError}
+    <FormDialog dirty={accessDraftChanged(roleForm, roleBaseline.current)} open={editingRole !== null} onClose={() => void closeEditor("roles")} title={editingRole === "new" ? c.newRole : c.editRole} description={c.roleDesc} closeLabel={t("close")} pending={busy} className="max-w-6xl access-role-editor-dialog" error={formError}
       footer={<><Button variant="outline" disabled={busy} onClick={() => void closeEditor("roles")}>{t("cancel")}</Button><Button type="submit" form="access-role-editor" disabled={busy}><SlidersHorizontal />{busy ? c.saving : c.save}</Button></>}>
       <form id="access-role-editor" onSubmit={event => { event.preventDefault(); void saveRole() }}>
         <fieldset disabled={busy} className="access-editor-fields role-editor-layout">
@@ -315,7 +315,7 @@ export function AccessRolesPage({ locale, t }: { locale: Locale; t: TFunction })
         </fieldset>
       </form>
     </FormDialog>
-    <FormDialog dirty={accessDraftChanged(typeForm, typeBaseline.current)} open={editingType !== null} onClose={() => void closeEditor("types")} title={editingType === "new" ? c.newType : c.editType} description={c.permissionTypeDesc} closeLabel={t("cancel")} pending={busy} className="max-w-xl" error={formError}
+    <FormDialog dirty={accessDraftChanged(typeForm, typeBaseline.current)} open={editingType !== null} onClose={() => void closeEditor("types")} title={editingType === "new" ? c.newType : c.editType} description={c.permissionTypeDesc} closeLabel={t("close")} pending={busy} className="max-w-xl" error={formError}
       footer={<><Button variant="outline" disabled={busy} onClick={() => void closeEditor("types")}>{t("cancel")}</Button><Button type="submit" form="access-type-editor" disabled={busy}>{busy ? c.saving : c.save}</Button></>}>
       <form id="access-type-editor" onSubmit={event => { event.preventDefault(); void saveType() }}>
         <fieldset disabled={busy} className="access-editor-fields">
@@ -336,7 +336,7 @@ export function AccessRolesPage({ locale, t }: { locale: Locale; t: TFunction })
 }
 
 function Field({ label, id, error, help, helpId, zh, children }: { label: string; id: string; error?: string; help?: React.ReactNode; helpId?: string; zh?: boolean; children: React.ReactNode }) {
-  return <div className="authorization-field"><Label htmlFor={id} help={help} helpLabel={label} helpId={helpId} zh={zh}>{label}</Label><div className="authorization-field-control">{children}{error && <p id={`${id}-error`} className="text-sm text-destructive" role="alert">{error}</p>}</div></div>
+  return <div className="gate-form-row"><Label className="gate-form-label" htmlFor={id} help={help} helpLabel={label} helpId={helpId} zh={zh}>{label}</Label><div className="gate-form-control">{children}{error && <p id={`${id}-error`} className="text-sm text-destructive" role="alert">{error}</p>}</div></div>
 }
 
 function AccessStatus({ enabled, locale }: { enabled: boolean; locale: Locale }) {

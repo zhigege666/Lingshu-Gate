@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { Alert, Button, Empty, Input, Pagination, Radio, Table, Tag, message } from "antd"
+import { ArrowLeftOutlined } from "@ant-design/icons"
 import { mcpGroupsApi, type McpGroup, type McpGroupInstance, type McpGroupSummary } from "@/api/mcp-groups"
 import { PageHeader, PageToolbar } from "@/components/page-shell"
 import { useConfirm } from "@/components/confirm-dialog"
@@ -10,7 +11,7 @@ import { useAuth } from "@/components/auth-gate"
 import { forgetGroupCreation, readGroupCreation, type GroupCreationScope } from "./group-create-recovery"
 
 type GroupsViewProps = {
-  locale: Locale; t: TFunction; serverIds: Set<string>; onSelectInstance: (id: string) => void; onBusyChange: (busy: boolean) => void; canWrite: boolean
+  locale: Locale; t: TFunction; serverIds: Set<string>; onSelectInstance: (id: string) => void; onBusyChange: (busy: boolean) => void; onSelectionChange?: (selected: boolean) => void; canWrite: boolean
 }
 
 export function McpGroupsView(props: GroupsViewProps) {
@@ -19,7 +20,7 @@ export function McpGroupsView(props: GroupsViewProps) {
   return <McpGroupsDirectory key={`${origin}:${user.id}`} {...props} recoveryScope={{ userId: user.id, origin }} />
 }
 
-function McpGroupsDirectory({ locale, t, serverIds, onSelectInstance, onBusyChange, canWrite, recoveryScope }: GroupsViewProps & { recoveryScope: GroupCreationScope }) {
+function McpGroupsDirectory({ locale, t, serverIds, onSelectInstance, onBusyChange, onSelectionChange, canWrite, recoveryScope }: GroupsViewProps & { recoveryScope: GroupCreationScope }) {
   const c = groupCopy(locale)
   const [query, setQuery] = useState(""), [state, setState] = useState("active"), [page, setPage] = useState(1)
   const [list, setList] = useState<{ groups: McpGroupSummary[]; total: number } | null>(null)
@@ -40,9 +41,10 @@ function McpGroupsDirectory({ locale, t, serverIds, onSelectInstance, onBusyChan
   const [toast, toastContext] = message.useMessage()
   useEffect(() => { alive.current = true; return () => { alive.current = false; mutation.current?.abort() } }, [])
   useEffect(() => { onBusyChange(busy || Boolean(editing)); return () => onBusyChange(false) }, [busy, editing, onBusyChange])
+  useEffect(() => { onSelectionChange?.(Boolean(selection)); return () => onSelectionChange?.(false) }, [selection, onSelectionChange])
   useEffect(() => {
     const controller = new AbortController(), current = ++listGeneration.current
-    setLoading(true); setList(null); setListError("")
+    setLoading(true); setListError("")
     void mcpGroupsApi.list({ q: query, status: state, offset: (page - 1) * 20, limit: 20 }, controller.signal)
       .then(next => { if (alive.current && current === listGeneration.current) { setList(next); if (page > 1 && (page - 1) * 20 >= next.total) setPage(Math.max(1, Math.ceil(next.total / 20))) } })
       .catch(cause => { if (alive.current && current === listGeneration.current) setListError(groupError(cause, locale)) })
@@ -51,16 +53,18 @@ function McpGroupsDirectory({ locale, t, serverIds, onSelectInstance, onBusyChan
   }, [query, state, page, refresh, locale])
   useEffect(() => {
     const controller = new AbortController(), current = ++detailGeneration.current
-    setDetail(null); setDetailError(""); setMutationError("")
-    if (selection && selection !== "__ungrouped") void mcpGroupsApi.detail(selection, controller.signal)
+    setDetailError(""); setMutationError("")
+    if (!selection || selection === "__ungrouped") { setDetail(null); return () => { detailGeneration.current++; controller.abort() } }
+    void mcpGroupsApi.detail(selection, controller.signal)
       .then(next => { if (alive.current && current === detailGeneration.current && next.id === selection) setDetail(next) })
       .catch(cause => { if (alive.current && current === detailGeneration.current) setDetailError(groupError(cause, locale)) })
     return () => { detailGeneration.current++; controller.abort() }
   }, [selection, refresh, locale])
   useEffect(() => {
     const controller = new AbortController(), current = ++membersGeneration.current
-    setInstances(null); setMemberError(""); setMembersLoading(Boolean(selection))
-    if (selection) void mcpGroupsApi.instances({ q: memberQuery, offset: (memberPage - 1) * 20, limit: 20,
+    setMemberError(""); setMembersLoading(Boolean(selection))
+    if (!selection) { setInstances(null); return () => { membersGeneration.current++; controller.abort() } }
+    void mcpGroupsApi.instances({ q: memberQuery, offset: (memberPage - 1) * 20, limit: 20,
       ...(selection === "__ungrouped" ? { ungrouped: true } : { group_id: selection }) }, controller.signal)
       .then(next => { if (alive.current && current === membersGeneration.current) { setInstances(next); if (memberPage > 1 && (memberPage - 1) * 20 >= next.total) setMemberPage(Math.max(1, Math.ceil(next.total / 20))) } })
       .catch(cause => { if (alive.current && current === membersGeneration.current) setMemberError(groupError(cause, locale)) })
@@ -121,7 +125,7 @@ function McpGroupsDirectory({ locale, t, serverIds, onSelectInstance, onBusyChan
     <aside className="service-directory" aria-label={c.groups}>
       <div className="service-directory-header">
         <div className="service-directory-title"><h2>{c.groups}</h2>{canWrite && <Button disabled={busy || Boolean(recoveryKey)} onClick={() => setEditing({ group: null })}>{c.newGroup}</Button>}</div>
-        <PageToolbar query={query} onQueryChange={value => { setQuery(value); setPage(1) }} placeholder={c.searchGroups} clearLabel={t("clearSearch")} />
+        <PageToolbar query={query} onQueryChange={value => { setQuery(value); setPage(1) }} placeholder={c.searchGroups} clearLabel={t("clearSearch")} resetFilters={{ label: t("resetFilters"), disabled: !query && state === "active", onReset: () => { setQuery(""); setState("active"); setPage(1) } }} />
         <Radio.Group aria-label={c.state} value={state} disabled={busy} options={[{ value: "active", label: c.active }, { value: "archived", label: c.archived }, { value: "all", label: c.all }]} onChange={event => { setState(String(event.target.value)); setPage(1) }} />
         <Button block disabled={busy} aria-pressed={selection === "__ungrouped"} onClick={() => choose("__ungrouped")}>{c.ungrouped}</Button>
       </div>
@@ -136,6 +140,7 @@ function McpGroupsDirectory({ locale, t, serverIds, onSelectInstance, onBusyChan
       <div className="service-directory-footer"><Pagination simple current={page} total={list?.total ?? 0} pageSize={20} showSizeChanger={false} disabled={busy || loading} onChange={setPage} /></div>
     </aside>
     <section className="service-detail mcp-group-detail" aria-label={c.groups}>
+      {selection && <Button type="text" className="service-detail-back" icon={<ArrowLeftOutlined />} onClick={() => setSelection(null)}>{locale === "zh-CN" ? "返回分组列表" : "Back to groups"}</Button>}
       <PageHeader closeLabel={t("close")} variant="detail" title={selection === "__ungrouped" ? c.ungrouped : detail?.name || c.groups} description={detail?.id} titleExtra={detail && <><Tag>{groupTypeLabel(detail.group_type, locale)}</Tag><Tag>{detail.status === "active" ? c.active : c.archived}</Tag></>}
         actions={<><Button ref={fallbackFocus} disabled={busy} onClick={() => void refreshDirectory()}>{c.refresh}</Button>{detail && canWrite && <><Button disabled={busy} onClick={() => setEditing({ group: detail })}>{c.edit}</Button><Button danger disabled={busy} onClick={() => void remove()}>{c.delete}</Button></>}</>} />
       <p className="service-description mcp-group-policy">{c.metadata}</p>

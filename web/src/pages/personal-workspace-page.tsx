@@ -57,12 +57,24 @@ function PersonalResourcesPage({ view, locale, t, onInvoke, viewState = initialP
   const [detail, setDetail] = useState<ServiceDetail | null>(null)
   const [selected, setSelected] = useState(viewState.selectedId)
   const [detailPage, setDetailPage] = useState(viewState.detailPage)
-  const [scrollTop, setScrollTop] = useState(viewState.scrollTop)
+  const [debouncedServerQuery, setDebouncedServerQuery] = useState(view === "myServers" ? viewState.query.trim() : "")
   const tableRegion = useRemainingViewport()
   const restoreTop = useRef(viewState.scrollTop)
   const notifyView = useRef(onViewStateChange)
+  const scrollTimer = useRef<number | null>(null)
   notifyView.current = onViewStateChange
-  useEffect(() => { notifyView.current?.({ query, origin, page, selectedId: selected, detailPage, scrollTop }) }, [query, origin, page, selected, detailPage, scrollTop])
+  const latestViewState = useRef<PersonalWorkspaceViewState>({ query, origin, page, selectedId: selected, detailPage, scrollTop: viewState.scrollTop })
+  latestViewState.current = { query, origin, page, selectedId: selected, detailPage, scrollTop: restoreTop.current }
+  useEffect(() => { notifyView.current?.(latestViewState.current) }, [query, origin, page, selected, detailPage])
+  useEffect(() => () => {
+    if (scrollTimer.current !== null) window.clearTimeout(scrollTimer.current)
+    notifyView.current?.(latestViewState.current)
+  }, [])
+  useEffect(() => {
+    if (view !== "myServers") return
+    const timer = window.setTimeout(() => setDebouncedServerQuery(query.trim()), 250)
+    return () => window.clearTimeout(timer)
+  }, [query, view])
   const [auditSelected, setAuditSelected] = useState("")
   const [auditDetail, setAuditDetail] = useState<InvocationDetail | null>(null)
   const [auditError, setAuditError] = useState("")
@@ -72,24 +84,31 @@ function PersonalResourcesPage({ view, locale, t, onInvoke, viewState = initialP
   const [detailError, setDetailError] = useState("")
   const generation = useRef(0)
   const detailGeneration = useRef(0)
-  const serverQuery = view === "myServers" ? query : ""
+  const loadAbort = useRef<AbortController | null>(null)
+  const serverQuery = view === "myServers" ? debouncedServerQuery : ""
   const serverPage = view === "myServers" ? page : 1
   const load = useCallback(async () => {
     if (view === "myConnections") return
+    loadAbort.current?.abort()
+    const controller = new AbortController()
+    loadAbort.current = controller
     const revision = ++generation.current
     setBusy(true); setError("")
     try {
       if (view === "myServers") {
-        const result = await request<{ servers: Service[]; total: number }>(personalServicesPath(serverQuery, serverPage, origin))
+        const result = await request<{ servers: Service[]; total: number }>(personalServicesPath(serverQuery, serverPage, origin), { signal: controller.signal })
         if (revision === generation.current) { setServices(result.servers); setTotal(result.total) }
       } else {
-        const result = await request<{ audits: Audit[] }>("/v1/me/invocations?limit=500")
+        const result = await request<{ audits: Audit[] }>("/v1/me/invocations?limit=500", { signal: controller.signal })
         if (revision === generation.current) setAudits(result.audits)
       }
-    } catch (cause) { if (revision === generation.current) setError(String(cause)) }
+    } catch (cause) {
+      if (controller.signal.aborted) return
+      if (revision === generation.current) setError(String(cause))
+    }
     finally { if (revision === generation.current) setBusy(false) }
   }, [view, serverQuery, serverPage, origin])
-  useEffect(() => { void load(); return () => { generation.current++ } }, [load])
+  useEffect(() => { void load(); return () => { generation.current++; loadAbort.current?.abort() } }, [load])
   usePageRefresh(load, busy)
   async function fetchDetail(id: string) {
     const revision = ++detailGeneration.current
@@ -135,23 +154,34 @@ function PersonalResourcesPage({ view, locale, t, onInvoke, viewState = initialP
     if (text === null) throw new Error("Content unavailable")
     await navigator.clipboard.writeText(text)
   }
-  function changePage(next: number) { restoreTop.current = 0; setScrollTop(0); setPage(next) }
+  function syncScroll(nextTop: number) {
+    restoreTop.current = nextTop
+    if (scrollTimer.current !== null) window.clearTimeout(scrollTimer.current)
+    scrollTimer.current = window.setTimeout(() => {
+      scrollTimer.current = null
+      notifyView.current?.({ ...latestViewState.current, scrollTop: restoreTop.current })
+    }, 150)
+  }
+  function changePage(next: number) { restoreTop.current = 0; setPage(next) }
   function openDetail(id: string) { setDetailPage(1); setSelected(id) }
   const title = view === "myServers" ? (zh ? "我的 MCP" : "My MCP") : view === "myConnections" ? (zh ? "我的授权" : "My authorizations") : (zh ? "我的调用" : "My invocations")
-  const filtered = audits.filter(item => `${item.server_id} ${item.tool_id} ${item.correlation_id} ${item.outcome}`.toLowerCase().includes(query.toLowerCase()))
+  const trimmedQuery = query.trim().toLowerCase()
+  const filtered = audits.filter(item => `${item.server_id} ${item.tool_id} ${item.correlation_id} ${item.outcome}`.toLowerCase().includes(trimmedQuery))
+  const shownPage = view === "myServers" ? Math.min(page, Math.max(1, Math.ceil(total / 20))) : Math.min(page, Math.max(1, Math.ceil(filtered.length / 20)))
+  const shownDetailPage = Math.min(detailPage, Math.max(1, Math.ceil((detail?.tools.length || 0) / 20)))
   return <div className="personal-workspace-page" ref={tableRegion}>
     {view !== "myConnections" && <PageHeader closeLabel={t("close")} title={title} />}
-    {error && <Alert type="error" title={error} action={<Button onClick={() => void load()}>{t("refresh")}</Button>} />}
+    {error && <Alert type="error" title={error} action={<Button disabled={busy} onClick={() => void load()}>{t("refresh")}</Button>} />}
     {view === "myConnections" ? <ExternalGrantsPage locale={locale} t={t} /> : <>
       <div className="flex flex-wrap items-center gap-2">
-        <Input.Search className="min-w-48 flex-1" aria-label={zh ? "搜索" : "Search"} placeholder={view === "myServers" ? (zh ? "搜索获准的服务、工具或节点" : "Search authorized services, tools or nodes") : (zh ? "搜索已加载的最近500条本人记录" : "Search up to 500 loaded personal records")} value={query} onChange={event => { setQuery(event.target.value); changePage(1) }} allowClear />
+        <Input.Search className="min-w-48 flex-1" aria-label={zh ? "搜索" : "Search"} placeholder={view === "myServers" ? (zh ? "搜索获准的服务、工具或节点" : "Search authorized services, tools or nodes") : (zh ? "搜索已加载的最近500条本人记录" : "Search up to 500 loaded personal records")} value={query} onChange={event => { setQuery(event.target.value); changePage(1) }} onSearch={value => { if (view === "myServers") setDebouncedServerQuery(value.trim()); changePage(1) }} allowClear />
         {view === "myServers" && <>
           <ServiceOriginFilter value={origin} onChange={value => { setOrigin(value); changePage(1) }} zh={zh} />
           <Button type="text" disabled={!query && origin === "all"} onClick={() => { setQuery(""); setOrigin("all"); changePage(1) }}>{t("resetFilters")}</Button>
         </>}
       </div>
       {view === "myServers" && <p className="text-sm text-muted-foreground">{zh ? "仅显示当前账号获准查看的工具所属服务；已配置但没有可见工具的服务不会列在这里。" : "Services with tools visible to your account. Configured services without visible tools are not listed here."}</p>}
-      {view === "myServers" ? <Table locale={{ emptyText: query.trim() || origin !== "all" ? t("noMatchingRecords") : t("noData") }} className="personal-services-table" rowKey="id" size="small" loading={busy} onScroll={event => { restoreTop.current = event.currentTarget.scrollTop; setScrollTop(event.currentTarget.scrollTop) }} dataSource={error ? [] : services} scroll={{ x: 700, y: "100%" }} pagination={{ current: page, pageSize: 20, total, hideOnSinglePage: true, showSizeChanger: false, onChange: changePage }} columns={[
+      {view === "myServers" ? <Table locale={{ emptyText: error ? t("error") : query.trim() || origin !== "all" ? t("noMatchingRecords") : t("noData") }} className="personal-services-table" rowKey="id" size="small" loading={busy} onScroll={event => syncScroll(event.currentTarget.scrollTop)} dataSource={error ? [] : services} scroll={{ x: 700, y: "100%" }} pagination={{ current: shownPage, pageSize: 20, total, hideOnSinglePage: true, showSizeChanger: false, onChange: changePage }} columns={[
         { title: zh ? "服务" : "Service", dataIndex: "name", render: (name: string, item: Service) => <Button type="link" title={serviceLabel(item.id, name, item, zh)} onClick={event => { detailTrigger.current = event.currentTarget; openDetail(item.id) }}>{name}</Button> },
         { title: zh ? "服务来源" : "Service origin", key: "origin", render: (_, item: Service) => <span className="break-all" title={item.origin_node_id || undefined}>{originLabel(item, item.id, zh)}</span> },
         { title: zh ? "可见工具" : "Visible tools", dataIndex: "tool_count" },
@@ -159,7 +189,7 @@ function PersonalResourcesPage({ view, locale, t, onInvoke, viewState = initialP
         { title: zh ? "写入" : "Write", dataIndex: "write_tool_count" },
       ]} /> : <>
         <p className="text-sm text-muted-foreground">{zh ? "仅本人的最近记录；最多加载500条，非全量统计。" : "Only your recent records; up to 500 loaded, not an all-time total."}</p>
-        <Table locale={{ emptyText: query.trim() ? t("noMatchingRecords") : t("noData") }} rowKey="id" size="small" loading={busy} onScroll={event => { restoreTop.current = event.currentTarget.scrollTop; setScrollTop(event.currentTarget.scrollTop) }} dataSource={error ? [] : filtered} pagination={{ current: page, pageSize: 20, showSizeChanger: false, hideOnSinglePage: true, onChange: changePage }} scroll={{ x: 700, y: "100%" }} columns={[
+        <Table locale={{ emptyText: error ? t("error") : query.trim() ? t("noMatchingRecords") : t("noData") }} rowKey="id" size="small" loading={busy} onScroll={event => syncScroll(event.currentTarget.scrollTop)} dataSource={error ? [] : filtered} pagination={{ current: shownPage, pageSize: 20, showSizeChanger: false, hideOnSinglePage: true, onChange: changePage }} scroll={{ x: 700, y: "100%" }} columns={[
           { title: zh ? "时间" : "Time", dataIndex: "created_at", render: (value: string) => formatDateTime(value) }, { title: zh ? "服务" : "Service", dataIndex: "server_id", render: (id: string) => serviceLabel(id, null, undefined, zh) },
           { title: zh ? "工具" : "Tool", dataIndex: "tool_id" }, { title: zh ? "授权决定" : "Decision", dataIndex: "decision", render: (value: string) => personalCallLabel(value, locale) }, { title: zh ? "结果" : "Outcome", dataIndex: "outcome", render: (value: string) => personalCallLabel(value, locale) },
           { title: zh ? "操作" : "Actions", key: "detail", fixed: "right", width: 132, render: (_, item: Audit) => <Button onClick={event => { auditTrigger.current = event.currentTarget; void loadAudit(item.id) }}>{zh ? "查看详情" : "Details"}</Button> },
@@ -176,8 +206,8 @@ function PersonalResourcesPage({ view, locale, t, onInvoke, viewState = initialP
       <p className="mb-3 break-all text-xs text-muted-foreground">{originLabel(detail || undefined, selected, zh)} · {zh ? "服务 ID" : "Service ID"}: {selected}
         {detail && isRemoteService(detail, selected) && detail.origin_server_id && <> · {zh ? "原服务 ID" : "Original service ID"}: {detail.origin_server_id}</>}
       </p>
-      {detailError && <Alert type="error" title={detailError} action={<Button onClick={() => void fetchDetail(selected)}>{t("refresh")}</Button>} />}
-      <Table rowKey="id" size="small" loading={!detail && !detailError} dataSource={detail?.tools || []} pagination={{ current: detailPage, pageSize: 20, hideOnSinglePage: true, showSizeChanger: false, onChange: setDetailPage }} scroll={{ x: 420, y: "100%" }} columns={[
+      {detailError && <Alert type="error" title={detailError} action={<Button disabled={!detail && !detailError} onClick={() => void fetchDetail(selected)}>{t("refresh")}</Button>} />}
+      <Table rowKey="id" size="small" loading={!detail && !detailError} locale={{ emptyText: detailError ? t("error") : t("noData") }} dataSource={detail?.tools || []} pagination={{ current: shownDetailPage, pageSize: 20, hideOnSinglePage: true, showSizeChanger: false, onChange: setDetailPage }} scroll={{ x: 420, y: "100%" }} columns={[
         { title: zh ? "工具" : "Tool", dataIndex: "name" }, { title: zh ? "权限" : "Access", dataIndex: "required_access", width: 110, render: (access: string) => <span className="whitespace-nowrap">{personalToolAccessLabel(access, locale)}</span> },
         { title: zh ? "操作" : "Actions", key: "actions", render: (_, item) => <Button onClick={() => onInvoke(item.id)}>{zh ? "测试工具" : "Test tool"}</Button> },
       ]} />

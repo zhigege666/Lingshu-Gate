@@ -14,6 +14,8 @@ import { PageHeader, PageToolbar } from "@/components/page-shell"
 import { FilterRadio } from "@/components/filter-radio"
 import { usePageRefresh } from "@/components/page-refresh"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Toaster } from "@/components/ui/toast"
+import { TableEmptyRow } from "@/pages/page-utils"
 import { transportLabel, connectionGuideStepErrors, connectionDraft, connectionError, connectionReadiness, emptyConnection, eligibleTools, grantError, type ConnectionSnapshot, type Grant, type GrantDraft, type GrantList } from "@/features/external-connections/model"
 import { ExternalSubjectLinks } from "@/pages/external-subject-links"
 import { BuiltinOAuthGrants, BuiltinOAuthInfrastructure } from "@/pages/oauth-management"
@@ -26,7 +28,7 @@ function Field({ label, help, zh, children }: { label: string; help?: React.Reac
   const first = controls[0]
   const id = isValidElement<{ id?: string }>(first) ? first.props.id || generatedId : generatedId
   const helpId = help ? `${id}-help` : undefined
-  return <div className="authorization-field text-sm"><label htmlFor={id}><FieldLabel label={label} help={help} helpId={helpId} zh={zh} /></label><div className="authorization-field-control">{controls.map((child, index) => index === 0 && isValidElement<{ id?: string; "aria-label"?: string; "aria-describedby"?: string }>(child) ? cloneElement(child, { id, "aria-label": child.props["aria-label"] || label, ...(helpId ? { "aria-describedby": [child.props["aria-describedby"], helpId].filter(Boolean).join(" ") } : {}) }) : child)}</div></div>
+  return <div className="gate-form-row text-sm"><label className="gate-form-label" htmlFor={id}><FieldLabel label={label} help={help} helpId={helpId} zh={zh} /></label><div className="gate-form-control">{controls.map((child, index) => index === 0 && isValidElement<{ id?: string; "aria-label"?: string; "aria-describedby"?: string }>(child) ? cloneElement(child, { id, "aria-label": child.props["aria-label"] || label, ...(helpId ? { "aria-describedby": [child.props["aria-describedby"], helpId].filter(Boolean).join(" ") } : {}) }) : child)}</div></div>
 }
 function QuotaNotice({ zh }: { zh: boolean }) { return <p className="text-sm text-muted-foreground">{zh ? "调用配额仅在单 Core 进程内存中计数，重启后重置；多个进程或实例不共享配额。" : "Call quotas are counted in one Core process's memory and reset on restart; multiple processes or instances do not share quotas."}</p> }
 function ConnectionNotice({ zh }: { zh: boolean }) { return <Alert type="info" showIcon title={zh ? "Gate OAuth 令牌验证与个人授权" : "Gate OAuth token verification and personal grants"} description={<>{zh ? "默认关闭。启用后仅接受受信签发方已签发且验证通过的令牌；不会自动注册 OAuth 客户端、启动隧道或完成 ChatGPT 登录。外部提供方的注册与授权须另行完成。" : "Disabled by default. Enabling accepts already-issued tokens only after verification. It does not register an OAuth client, start a tunnel or complete ChatGPT sign-in. Provider registration and authorization are separate steps."}<QuotaNotice zh={zh} /></>} /> }
@@ -72,7 +74,7 @@ function ExternalConnectionInfrastructure({ locale, t }: Props) {
   const close = useDraftCloseGuard({ dirty, pending: busy, locale, confirm, onClose: () => setOpen(false) })
   const closeGuide = useDraftCloseGuard({ dirty, pending: busy, locale, confirm, onClose: () => { setGuideOpen(false); if(snapshot) setDraft(connectionDraft(snapshot)) } })
   useEffect(() => { if (guideOpen) return registerExit?.({dirty,pending:busy}) }, [guideOpen, dirty, busy, registerExit])
-  function changeGuideStep(next: number) { setGuideStep(next); try { sessionStorage.setItem("gate-connection-guide-step", String(next)) } catch { /* optional progress preference */ } }
+  function changeGuideStep(next: number) { setGuideStep(next); setFormError(""); setMessage(""); try { sessionStorage.setItem("gate-connection-guide-step", String(next)) } catch { /* optional progress preference */ } }
   function beginGuide() { if (!snapshot) return; const next=connectionDraft(snapshot); setDraft(next); baseline.current=JSON.stringify(next); setFormError(""); setGuideOpen(true) }
   async function load() {
     const revision = ++generation.current
@@ -128,7 +130,7 @@ function ExternalConnectionInfrastructure({ locale, t }: Props) {
     <ConnectionGuide zh={zh} mode={draft.mode} step={guideStep} onStep={changeGuideStep} disabled={busy}>
       {guideStep < 2 && configurationForm}
       {guideStep === 2 && <div className="space-y-4"><ExternalSubjectLinks locale={locale} t={t} issuers={snapshot?.trusted_issuers ?? []} /><p>{zh ? "用户在“我的授权”设置自己的授权；管理员不能替用户自动同意 OAuth。" : "Users configure their own grants in My authorizations; administrators cannot automatically consent on their behalf."}</p><a href="#/myConnections" className="underline">{zh ? "打开我的授权" : "Open My authorizations"}</a></div>}
-      {guideStep === 3 && <><ConnectionGuideChecks draft={connectionDraft(snapshot || {revision:0})} zh={zh} />{dirty && <p className="text-sm text-amber-600">{zh ? "检查针对已保存配置；前面步骤还有未保存修改。" : "Checks use saved configuration; previous steps contain unsaved edits."}</p>}<Button className="mt-3" disabled={busy} onClick={() => void load()}>{zh ? "重新读取配置状态" : "Reload configuration status"}</Button></>}
+      {guideStep === 3 && <><ConnectionGuideChecks draft={connectionDraft(snapshot || {revision:0})} zh={zh} />{dirty && <p className="text-sm text-warning">{zh ? "检查针对已保存配置；前面步骤还有未保存修改。" : "Checks use saved configuration; previous steps contain unsaved edits."}</p>}<Button className="mt-3" disabled={busy} onClick={() => void load()}>{zh ? "重新读取配置状态" : "Reload configuration status"}</Button></>}
       {formError && <Alert className="mt-4" type="error" title={formError} />}
       {message && <Alert className="mt-4" type="success" title={message} />}
     </ConnectionGuide>
@@ -139,7 +141,7 @@ function ExternalConnectionInfrastructure({ locale, t }: Props) {
   return <div className="space-y-4">
     <PageHeader closeLabel={t("close")} title={zh ? "连接基础设施" : "Connection infrastructure"} actions={<><Button type="primary" disabled={busy || !snapshot || Boolean(error)} onClick={beginGuide}>{zh ? "接入引导" : "Setup guide"}</Button><Button disabled={busy || !snapshot || Boolean(error)} onClick={edit}>{zh ? "编辑验证配置" : "Edit verification configuration"}</Button></>} />
     <ConnectionNotice zh={zh} />
-    {error && <Alert type="error" title={error} action={<Button onClick={() => void load()}>{t("retry")}</Button>} />}
+    {error && <Alert type="error" title={error} action={<Button disabled={busy} onClick={() => void load()}>{t("retry")}</Button>} />}
     {message && <Alert type="success" title={message} />}
     {snapshot && <div className="rounded border p-4"><p>{zh ? "配置修订" : "Configuration revision"}: {snapshot.revision} · {transportLabel(snapshot.mode ?? "disabled", zh)} · {statusLabel(snapshot.enabled ? "enabled" : "disabled", zh)}</p><p>{zh ? "JWT 请求验证：" : "JWT request verification: "}{snapshot.enabled && snapshot.oauth_verifier_ready ? (zh ? "接受符合策略的已签发 JWT" : "accepts already-issued JWTs that satisfy policy") : (zh ? "尚未启用或配置不完整" : "disabled or incomplete")}</p><p>{zh ? "外部提供方连通验证：" : "External provider connectivity: "}{snapshot.provider_verified ? (zh ? "服务端报告已验证" : "reported verified by the server") : (zh ? "尚未验证；未完成 OAuth 登录或客户端注册" : "not verified; no OAuth sign-in or client registration completed")}</p><p>{zh ? "待完成本地配置检查（不进行网络探测）" : "Outstanding local configuration checks (no network probe)"}</p><ul className="mt-2 grid list-disc gap-x-8 pl-5 text-sm xl:grid-cols-2">{snapshot.validation_errors?.map(item => <li key={item} title={item}>{activationReason(item, zh)}</li>)}</ul></div>}
     <FormDialog open={open} title={zh ? "外部接入验证配置" : "External access verification configuration"} description={zh ? "部署级传输与令牌信任规则；每位用户仍需独立身份绑定及个人授权。" : "Deployment transport and token trust rules; each user still needs an individual identity binding and grant."} className="max-w-[1120px]" closeLabel={t("close")} onClose={() => void close()} dirty={dirty} pending={busy} error={formError} footer={<><Button disabled={busy} onClick={() => void close()}>{t("cancel")}</Button><Button type="primary" htmlType="submit" form="connection-draft" loading={busy}>{zh ? "保存配置" : "Save configuration"}</Button></>}>
@@ -150,7 +152,7 @@ function ExternalConnectionInfrastructure({ locale, t }: Props) {
 }
 
 const newGrant = (): GrantDraft => ({ enabled: false, client_id: "", server_allowlist: [], tool_allowlist: [], access: ["read"], expires_at: "", rate_per_minute: 6000, concurrency: 100 })
-export function ExternalIdentityGrants({ locale, t, embedded = false, snapshot, action, onChanged, returnFocusState = "ready" }: Props & { embedded?: boolean; snapshot?: GrantList | null; action?: { grant?: Grant; action: "edit" | "revoke"; nonce: number }; onChanged?: () => void; returnFocusState?: "pending" | "ready" | "error" }) {
+export function ExternalIdentityGrants({ locale, t, embedded = false, snapshot, action, onChanged, onDialogOpenChange, returnFocusState = "ready" }: Props & { embedded?: boolean; snapshot?: GrantList | null; action?: { grant?: Grant; action: "edit" | "revoke"; nonce: number }; onChanged?: () => void; onDialogOpenChange?: (open: boolean) => void; returnFocusState?: "pending" | "ready" | "error" }) {
   const zh = locale === "zh-CN"
   const [grants, setGrants] = useState<Grant[]>([])
   const [readiness, setReadiness] = useState({ connection_ready: false, activation_errors: [] as string[], allowed_client_ids: [] as string[] })
@@ -160,10 +162,11 @@ export function ExternalIdentityGrants({ locale, t, embedded = false, snapshot, 
   const [query, setQuery] = useState("")
   const [toolQuery, setToolQuery] = useState("")
   const [server, setServer] = useState("")
-  const [accessFilter, setAccessFilter] = useState<"read" | "write">("read")
+  const [accessFilter, setAccessFilter] = useState<"all" | "read" | "write">("all")
   const [draft, setDraft] = useState<GrantDraft>(newGrant)
   const [editing, setEditing] = useState<Grant | null>(null)
   const [open, setOpen] = useState(false)
+  const [serverSelectOpen, setServerSelectOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [formError, setFormError] = useState("")
@@ -188,6 +191,7 @@ export function ExternalIdentityGrants({ locale, t, embedded = false, snapshot, 
     target?.focus({ preventScroll: target === trigger })
   }, [busy, returnFocusState])
   useEffect(() => { if (!open && editFocusPending.current) restoreEditFocus() }, [open, restoreEditFocus])
+  useEffect(() => { onDialogOpenChange?.(open) }, [open, onDialogOpenChange])
   function adopt(result: GrantList) {
     setGrants(result.grants)
     setReadiness({ connection_ready: result.connection_ready === true, activation_errors: result.activation_errors ?? [], allowed_client_ids: result.allowed_client_ids ?? [] })
@@ -214,10 +218,18 @@ export function ExternalIdentityGrants({ locale, t, embedded = false, snapshot, 
   useEffect(() => { if (!embedded) void load(); return () => { generation.current++; toolGeneration.current++ } }, [embedded])
   useEffect(() => { if (embedded && snapshot) adopt(snapshot) }, [embedded, snapshot])
   usePageRefresh(load, busy || open)
-  const paging = useListPage(grants.filter(item => `${item.client_id} ${item.id} ${item.state}`.toLowerCase().includes(query.toLowerCase())), query)
-  const eligible = useMemo(() => eligibleTools(tools, accessFilter), [tools, accessFilter])
-  const toolPaging = useListPage(eligible.filter(tool => (!server || tool.metadata.server_id === server) && `${tool.name} ${tool.id}`.toLowerCase().includes(toolQuery.toLowerCase())), JSON.stringify([toolQuery, server, accessFilter]))
+  const trimmedQuery = query.trim().toLowerCase()
+  const paging = useListPage(grants.filter(item => !trimmedQuery || `${item.client_id} ${item.id} ${item.state}`.toLowerCase().includes(trimmedQuery)), trimmedQuery)
+  const eligible = useMemo(() => {
+    if (accessFilter !== "all") return eligibleTools(tools, accessFilter)
+    return [...new Map([...eligibleTools(tools, "read"), ...eligibleTools(tools, "write")].map(tool => [tool.id, tool])).values()]
+  }, [tools, accessFilter])
+  const trimmedToolQuery = toolQuery.trim().toLowerCase()
+  const filteredTools = useMemo(() => eligible.filter(tool => (!server || tool.metadata.server_id === server) && (!trimmedToolQuery || `${tool.name} ${tool.id}`.toLowerCase().includes(trimmedToolQuery))), [eligible, server, trimmedToolQuery])
+  const toolPaging = useListPage(filteredTools, JSON.stringify([trimmedToolQuery, server, accessFilter]))
   const selected = new Set(draft.tool_allowlist)
+  const parsedExpiry = draft.expires_at ? new Date(draft.expires_at) : null
+  const expiryInputValue = parsedExpiry && !Number.isNaN(parsedExpiry.getTime()) ? parsedExpiry.toISOString().slice(0, 16) : ""
   const activationBlockers = [...readiness.activation_errors, ...(!readiness.allowed_client_ids.includes(draft.client_id) ? ["client_not_allowed"] : [])]
 
   function edit(item?: Grant) {
@@ -225,12 +237,29 @@ export function ExternalIdentityGrants({ locale, t, embedded = false, snapshot, 
     editReturnScope.current = editTrigger.current?.closest<HTMLElement>('[data-authorization-page]') || null
     editFocusPending.current = false
     const next = item ? { enabled: item.enabled, client_id: item.client_id, server_allowlist: item.server_allowlist, tool_allowlist: item.tool_allowlist, access: item.access, expires_at: item.expires_at, rate_per_minute: item.rate_per_minute, concurrency: item.concurrency } : newGrant()
-    setEditing(item ?? null); setAccessFilter(next.access[0] ?? "read"); setDraft(next); baseline.current = JSON.stringify(next); setToolQuery(""); setServer(""); setFormError(""); setOpen(true)
+    setEditing(item ?? null); setAccessFilter("all"); setDraft(next); baseline.current = JSON.stringify(next); setToolQuery(""); setServer(""); setFormError(""); setOpen(true)
     void loadTools()
   }
   function selectTool(id: string, checked: boolean) {
     setDraft(current => {
       const ids = checked ? [...new Set([...current.tool_allowlist, id])] : current.tool_allowlist.filter(item => item !== id)
+      const serverIds = [...new Set(ids.map(toolId => tools.find(tool => tool.id === toolId)?.metadata.server_id).filter((value): value is string => typeof value === "string"))]
+      const access = [...new Set(ids.map(toolId => (tools.find(tool => tool.id === toolId)?.metadata.gate_access as { required_access?: "read" | "write" } | undefined)?.required_access).filter((value): value is "read" | "write" => value === "read" || value === "write"))]
+      return { ...current, tool_allowlist: ids, server_allowlist: serverIds, access }
+    })
+  }
+  function selectFilteredTools() {
+    setDraft(current => {
+      const ids = [...new Set([...current.tool_allowlist, ...filteredTools.map(tool => tool.id)])]
+      const serverIds = [...new Set(ids.map(toolId => tools.find(tool => tool.id === toolId)?.metadata.server_id).filter((value): value is string => typeof value === "string"))]
+      const access = [...new Set(ids.map(toolId => (tools.find(tool => tool.id === toolId)?.metadata.gate_access as { required_access?: "read" | "write" } | undefined)?.required_access).filter((value): value is "read" | "write" => value === "read" || value === "write"))]
+      return { ...current, tool_allowlist: ids, server_allowlist: serverIds, access }
+    })
+  }
+  function deselectFilteredTools() {
+    const filteredIds = new Set(filteredTools.map(tool => tool.id))
+    setDraft(current => {
+      const ids = current.tool_allowlist.filter(id => !filteredIds.has(id))
       const serverIds = [...new Set(ids.map(toolId => tools.find(tool => tool.id === toolId)?.metadata.server_id).filter((value): value is string => typeof value === "string"))]
       const access = [...new Set(ids.map(toolId => (tools.find(tool => tool.id === toolId)?.metadata.gate_access as { required_access?: "read" | "write" } | undefined)?.required_access).filter((value): value is "read" | "write" => value === "read" || value === "write"))]
       return { ...current, tool_allowlist: ids, server_allowlist: serverIds, access }
@@ -280,25 +309,26 @@ export function ExternalIdentityGrants({ locale, t, embedded = false, snapshot, 
     {error && <Alert type="error" title={error} action={<Button data-authorization-retry disabled={busy} onClick={() => void load()}>{t("retry")}</Button>} />}
     {message && <Alert type="success" title={message} />}
     <RemainingList>
-    <ListViewport viewport={paging.viewport} label={zh ? "本人授权" : "Your grants"}><Table><TableHeader><TableRow><TableHead>Client ID</TableHead><TableHead>{zh ? "范围 / 有效期" : "Scope / expiry"}</TableHead><TableHead>{t("status")}</TableHead><TableHead>{t("actions")}</TableHead></TableRow></TableHeader><TableBody>{paging.items.map(item => <TableRow key={item.id}><TableCell>{item.client_id}<div className="text-xs">{item.id}</div></TableCell><TableCell>{item.tool_allowlist.length} {zh ? "个工具" : "tools"} · {item.access.join(" / ")}<div>{item.expires_at}</div></TableCell><TableCell><Tag>{statusLabel(item.state, zh)}</Tag>{item.activation_errors?.length ? <p className="text-xs">{item.activation_errors.map(reason => activationReason(reason, zh)).join(" · ")}</p> : null}{!item.scope_currently_authorized && <p>{zh ? "范围已不获准" : "Scope no longer authorized"}</p>}</TableCell><TableCell><div className="flex gap-2">{item.enabled && <Button size="small" disabled={busy} onClick={() => void disable(item)}>{zh ? "关闭" : "Disable"}</Button>}<Button size="small" disabled={busy || item.state === "revoked"} onClick={() => edit(item)}>{t("edit")}</Button><Button size="small" danger disabled={busy || item.state === "revoked"} onClick={() => void revoke(item)}>{zh ? "撤销" : "Revoke"}</Button></div></TableCell></TableRow>)}</TableBody></Table></ListViewport>
-    {!busy && !paging.total && !error && <p>{query.trim() && grants.length ? t("noMatchingRecords") : zh ? "还没有个人授权。" : "No personal grants yet."}</p>}<ListPagination paging={paging} t={t} />
+    <ListViewport viewport={paging.viewport} label={zh ? "本人授权" : "Your grants"}><Table><TableHeader><TableRow><TableHead>Client ID</TableHead><TableHead>{zh ? "范围 / 有效期" : "Scope / expiry"}</TableHead><TableHead>{t("status")}</TableHead><TableHead>{t("actions")}</TableHead></TableRow></TableHeader><TableBody>{!paging.items.length ? <TableEmptyRow colSpan={4} title={busy ? t("loadingData") : error ? t("notLoaded") : trimmedQuery && grants.length ? t("noMatchingRecords") : zh ? "还没有个人授权。" : "No personal grants yet."} action={trimmedQuery && grants.length ? <Button size="small" onClick={() => setQuery("")}>{t("clearSearch")}</Button> : undefined} /> : paging.items.map(item => <TableRow key={item.id}><TableCell>{item.client_id}<div className="text-xs">{item.id}</div></TableCell><TableCell>{item.tool_allowlist.length} {zh ? "个工具" : "tools"} · {item.access.join(" / ")}<div>{item.expires_at}</div></TableCell><TableCell><Tag>{statusLabel(item.state, zh)}</Tag>{item.activation_errors?.length ? <p className="text-xs">{item.activation_errors.map(reason => activationReason(reason, zh)).join(" · ")}</p> : null}{!item.scope_currently_authorized && <p>{zh ? "范围已不获准" : "Scope no longer authorized"}</p>}</TableCell><TableCell><div className="flex gap-2">{item.enabled && <Button size="small" disabled={busy} onClick={() => void disable(item)}>{zh ? "关闭" : "Disable"}</Button>}<Button size="small" disabled={busy || item.state === "revoked"} onClick={() => edit(item)}>{t("edit")}</Button><Button size="small" danger disabled={busy || item.state === "revoked"} onClick={() => void revoke(item)}>{zh ? "撤销" : "Revoke"}</Button></div></TableCell></TableRow>)}</TableBody></Table></ListViewport>
+    <ListPagination paging={paging} t={t} />
     </RemainingList>
     </>}
     {embedded && error && <Alert type="error" title={error} />}
+    {embedded && <Toaster toast={message ? { message, tone: "success" } : null} onClose={() => setMessage("")} />}
     <FormDialog onCloseAutoFocus={event => { event.preventDefault(); editFocusPending.current = true; restoreEditFocus() }} open={open} title={zh ? "调整授权" : "Adjust authorization"} closeLabel={t("close")} onClose={() => void close()} dirty={dirty} pending={busy} error={formError} className="max-w-3xl" footer={<><Button disabled={busy} onClick={() => void close()}>{t("cancel")}</Button><Button type="primary" htmlType="submit" form="external-grant-draft" loading={busy} disabled={toolsBusy || Boolean(toolError)}>{zh ? "保存个人授权" : "Save personal grant"}</Button></>}>
       <form id="external-grant-draft" className="flex flex-col gap-4" onSubmit={event => { event.preventDefault(); void save() }}>
         <Field label={zh ? "启用本人授权" : "Enable my grant"}><Switch aria-label={zh ? "启用本人授权" : "Enable my grant"} checked={draft.enabled} disabled={busy || (!draft.enabled && (!readiness.connection_ready || activationBlockers.length > 0))} onChange={enabled => setDraft(current => ({ ...current, enabled }))} /></Field>
         {(!readiness.connection_ready || activationBlockers.length > 0) && <Alert type="warning" title={zh ? "当前不能启用：检查配置、身份绑定和客户端" : "Cannot enable: check infrastructure, identity binding and client"} description={activationBlockers.map(reason => activationReason(reason, zh)).join(" · ")} />}
         <QuotaSettings rate={draft.rate_per_minute} concurrency={draft.concurrency} onRate={value => setDraft(current => ({ ...current, rate_per_minute: value }))} onConcurrency={value => setDraft(current => ({ ...current, concurrency: value }))} disabled={busy} zh={zh} />
         <Field label="Client ID"><Input list="external-allowed-clients" disabled={busy} value={draft.client_id} onChange={event => setDraft(current => ({ ...current, client_id: event.target.value }))} /><datalist id="external-allowed-clients">{readiness.allowed_client_ids.map(id => <option key={id} value={id} />)}</datalist></Field>
-        <Field label={zh ? "到期时间（UTC）" : "Expiry (UTC)"}><Input type="datetime-local" disabled={busy} value={draft.expires_at ? new Date(draft.expires_at).toISOString().slice(0, 16) : ""} onChange={event => setDraft(current => ({ ...current, expires_at: event.target.value ? `${event.target.value}:00Z` : "" }))} /></Field>
-        <Field label={zh ? "筛选已获准的工具类型" : "Filter authorized tool access"}><FilterRadio hideLabel label={zh ? "工具访问类型" : "Tool access type"} disabled={busy} value={accessFilter} options={[{ value: "read", label: zh ? "已获准的只读工具" : "Authorized read tools" }, { value: "write", label: zh ? "已获准的写工具" : "Authorized write tools" }]} onChange={value => setAccessFilter(value as "read" | "write")} /></Field>
+        <Field label={zh ? "到期时间（UTC）" : "Expiry (UTC)"}><Input type="datetime-local" disabled={busy} value={expiryInputValue} onChange={event => setDraft(current => ({ ...current, expires_at: event.target.value ? `${event.target.value}:00Z` : "" }))} /></Field>
+        <Field label={zh ? "筛选已获准的工具类型" : "Filter authorized tool access"}><FilterRadio hideLabel label={zh ? "工具访问类型" : "Tool access type"} disabled={busy} value={accessFilter} options={[{ value: "all", label: zh ? "全部已获准工具" : "All authorized tools" }, { value: "read", label: zh ? "已获准的只读工具" : "Authorized read tools" }, { value: "write", label: zh ? "已获准的写工具" : "Authorized write tools" }]} onChange={value => { setAccessFilter(value as "all" | "read" | "write"); setServer("") }} /></Field>
         {toolsBusy && <div role="status">{zh ? "正在读取可授权工具…" : "Loading available tools…"}</div>}
         {toolError && <Alert type="error" title={zh ? "工具目录读取失败，草稿已保留。" : "Tool catalog could not be loaded. Your draft is retained."} description={toolError} action={<Button disabled={busy || toolsBusy} onClick={() => void loadTools()}>{t("retry")}</Button>} />}
 
-        <div className="flex flex-wrap gap-2"><Input aria-label={zh ? "搜索获准工具" : "Search authorized tools"} value={toolQuery} onChange={event => setToolQuery(event.target.value)} /><Select className="min-w-48" aria-label={zh ? "筛选获准 MCP" : "Filter authorized MCP"} showSearch optionFilterProp="label" value={server} onChange={setServer} options={[{ value: "", label: zh ? "所有获准 MCP" : "All authorized MCP" }, ...[...new Set(eligible.map(tool => String(tool.metadata.server_id)))].map(id => ({ value: id, label: id }))]} /></div>
-        <div className="flex items-center justify-between"><span>{zh ? `跨页已选 ${selected.size} 项` : `${selected.size} selected across pages`}</span><Button disabled={busy || !selected.size} onClick={() => setDraft(current => ({ ...current, tool_allowlist: [], server_allowlist: [], access: [] }))}>{zh ? "清空选择" : "Clear selection"}</Button></div>
-        <ListViewport actions={false} viewport={toolPaging.viewport} label={zh ? "已发布且获准工具" : "Published authorized tools"}><Table><TableHeader><TableRow><TableHead>{zh ? "选择" : "Select"}</TableHead><TableHead>{zh ? "MCP / 工具" : "MCP / tool"}</TableHead></TableRow></TableHeader><TableBody>{toolPaging.items.map(tool => <TableRow key={tool.id}><TableCell><input type="checkbox" aria-label={tool.id} checked={selected.has(tool.id)} disabled={busy} onChange={event => selectTool(tool.id, event.target.checked)} /></TableCell><TableCell>{String(tool.metadata.server_id)} · {tool.name}<div className="text-xs">{tool.id}</div></TableCell></TableRow>)}</TableBody></Table></ListViewport><ListPagination paging={toolPaging} t={t} />
+        <div className="flex flex-wrap gap-2"><Input allowClear className="min-w-48 flex-1" aria-label={zh ? "搜索获准工具" : "Search authorized tools"} placeholder={zh ? "搜索工具名称或 ID" : "Search tool name or ID"} value={toolQuery} onChange={event => setToolQuery(event.target.value)} /><Select open={serverSelectOpen} onOpenChange={setServerSelectOpen} onKeyDown={event => { if (event.key === "Escape" && serverSelectOpen) { event.stopPropagation(); setServerSelectOpen(false) } }} getPopupContainer={(trigger: HTMLElement) => trigger.closest<HTMLElement>('[role="dialog"]') || trigger.parentElement!} className="min-w-48" aria-label={zh ? "筛选获准 MCP" : "Filter authorized MCP"} showSearch optionFilterProp="label" value={server} onChange={setServer} options={[{ value: "", label: zh ? "所有获准 MCP" : "All authorized MCP" }, ...[...new Set(eligible.map(tool => String(tool.metadata.server_id)))].map(id => ({ value: id, label: id }))]} /></div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><span>{zh ? `跨页已选 ${selected.size} 项` : `${selected.size} selected across pages`}</span><div className="flex flex-wrap gap-2"><Button disabled={busy || !filteredTools.length} onClick={selectFilteredTools}>{zh ? `全选当前筛选 (${filteredTools.length})` : `Select filtered (${filteredTools.length})`}</Button>{filteredTools.some(tool => selected.has(tool.id)) && <Button disabled={busy} onClick={deselectFilteredTools}>{zh ? "取消当前筛选" : "Deselect filtered"}</Button>}<Button disabled={busy || !selected.size} onClick={() => setDraft(current => ({ ...current, tool_allowlist: [], server_allowlist: [], access: [] }))}>{zh ? "清空选择" : "Clear selection"}</Button></div></div>
+        <ListViewport actions={false} viewport={toolPaging.viewport} label={zh ? "已发布且获准工具" : "Published authorized tools"}><Table><TableHeader><TableRow><TableHead>{zh ? "选择" : "Select"}</TableHead><TableHead>{zh ? "MCP / 工具" : "MCP / tool"}</TableHead></TableRow></TableHeader><TableBody>{!toolPaging.items.length ? <TableEmptyRow colSpan={2} title={toolsBusy ? t("loadingData") : toolError ? t("notLoaded") : (trimmedToolQuery || server) ? t("noMatchingRecords") : zh ? "当前类型下暂无可用工具。" : "No tools available for this access type."} action={(trimmedToolQuery || server) ? <Button size="small" onClick={() => { setToolQuery(""); setServer("") }}>{t("resetFilters")}</Button> : undefined} /> : toolPaging.items.map(tool => { const requiredAccess = (tool.metadata.gate_access as { required_access?: "read" | "write" } | undefined)?.required_access; return <TableRow key={tool.id}><TableCell><input type="checkbox" aria-label={tool.id} checked={selected.has(tool.id)} disabled={busy} onChange={event => selectTool(tool.id, event.target.checked)} /></TableCell><TableCell><div className="flex flex-wrap items-center gap-2"><span>{String(tool.metadata.server_id)} · {tool.name}</span>{requiredAccess && <Tag color={requiredAccess === "write" ? "orange" : "green"}>{requiredAccess === "write" ? (zh ? "读写" : "Write") : (zh ? "只读" : "Read")}</Tag>}</div><div className="text-xs">{tool.id}</div></TableCell></TableRow> })}</TableBody></Table></ListViewport><ListPagination paging={toolPaging} t={t} />
       </form>
     </FormDialog>{confirmDialog}
   </div>

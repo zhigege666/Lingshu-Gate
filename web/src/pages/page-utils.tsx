@@ -11,7 +11,7 @@ export function codePanelClass(extra = "") {
 }
 
 /** Empty state rendered as a full-width table row (use inside TableBody). */
-export function TableEmptyRow({ colSpan, title, description, icon }: { colSpan: number; title: string; description?: string; icon?: ReactNode }) {
+export function TableEmptyRow({ colSpan, title, description, icon, action }: { colSpan: number; title: string; description?: string; icon?: ReactNode; action?: ReactNode }) {
   return (
     <TableRow className="hover:bg-transparent">
       <TableCell colSpan={colSpan} className="py-6">
@@ -20,6 +20,7 @@ export function TableEmptyRow({ colSpan, title, description, icon }: { colSpan: 
             {icon && <EmptyMedia variant="icon">{icon}</EmptyMedia>}
             <EmptyTitle className="text-sm font-normal text-muted-foreground">{title}</EmptyTitle>
             {description ? <EmptyDescription>{description}</EmptyDescription> : null}
+            {action ? <div className="pt-2">{action}</div> : null}
           </EmptyHeader>
         </Empty>
       </TableCell>

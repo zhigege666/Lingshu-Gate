@@ -96,3 +96,9 @@
 .dashboard-trend-readout strong { color: hsl(var(--foreground)); font-size: 14px; }
 .dashboard-trend-readout small { font-size: 11px; font-weight: 400; color: hsl(var(--muted-foreground)); }
 @media (prefers-reduced-motion: reduce) { .dashboard-trend-switch button { transition: none; } }
+@media (max-width: 720px) {
+  .dashboard-attention-content { flex-wrap: wrap; align-items: flex-start; }
+  .dashboard-attention-content > div { align-items: flex-start; }
+  .dashboard-attention-content > div > div { flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+  .dashboard-attention-content .text-muted-foreground { white-space: normal; overflow: visible; text-overflow: clip; }
+}

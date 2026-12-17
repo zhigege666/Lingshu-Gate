@@ -40,6 +40,8 @@ export function UploadsPage({ t }: { t: TFunction }) {
   const historyTrigger = useRef<HTMLButtonElement | null>(null)
   const [sourceMode, setSourceMode] = useState<"zip" | "git">("zip")
   const [gitState, setGitState] = useState({ dirty: false, pending: false })
+  const [gitResetKey, setGitResetKey] = useState(0)
+  const [draftError, setDraftError] = useState<string | null>(null)
   const [taskResetVersion, setTaskResetVersion] = useState(0)
   const [selectionDirty, setSelectionDirty] = useState(false)
   const [actionContainer, setActionContainer] = useState<HTMLDivElement | null>(null)
@@ -86,8 +88,8 @@ export function UploadsPage({ t }: { t: TFunction }) {
   async function requestSelection(upload: ProjectUpload | null) {
     if (busy || gitState.pending) return false
     if (upload && upload.id === selection?.id) { setHistoryOpen(false); return true }
-    if ((selectionDirty || selectedFile) && !(await confirm({ title: zh ? "放弃当前未保存的交付输入？" : "Discard unsaved delivery input?", destructive: true }))) return false
-    setSelectionDirty(false); setSelectedFile(null); selectUpload(upload); setHistoryOpen(false)
+    if ((selectionDirty || selectedFile || gitState.dirty) && !(await confirm({ title: zh ? "放弃当前未保存的交付输入？" : "Discard unsaved delivery input?", destructive: true }))) return false
+    setSelectionDirty(false); setSelectedFile(null); setDraftError(null); setGitState({ dirty: false, pending: false }); setGitResetKey(value => value + 1); selectUpload(upload); setHistoryOpen(false)
     return true
   }
 
@@ -99,13 +101,24 @@ export function UploadsPage({ t }: { t: TFunction }) {
   }, [])
   usePageRefresh(loadUploads, loading || busy)
 
+  function loadDeliveryDraft(uploadId: string, isCurrent: () => boolean = () => true) {
+    if (!uploadId) return
+    setDraftError(null)
+    void buildApi.deliveryDraft(uploadId).then(draft => {
+      if (!isCurrent()) return
+      setDrafts(previous => ({ ...previous, [uploadId]: draft }))
+    }).catch(error => {
+      if (!isCurrent()) return
+      const message = error instanceof Error ? error.message : String(error)
+      setDraftError(message)
+      setActionError({ uploadId, message })
+    })
+  }
+
   useEffect(() => {
     let active = true
-    if (selectedUploadId) void buildApi.deliveryDraft(selectedUploadId).then(draft => {
-      if (!active) return
-      setDrafts(previous => ({ ...previous, [selectedUploadId]: draft }))
-
-    }).catch(error => { if (active) setActionError({ uploadId: selectedUploadId, message: String(error) }) })
+    if (selectedUploadId) loadDeliveryDraft(selectedUploadId, () => active)
+    else setDraftError(null)
     return () => { active = false }
   }, [selectedUploadId])
 
@@ -203,12 +216,13 @@ export function UploadsPage({ t }: { t: TFunction }) {
     setDrafts(previous => ({ ...previous, [uploadId]: saved }))
   }
 
-  async function buildProject(uploadId: string, options: { run_install: boolean; run_build: boolean; project_root: string; runtime_override?: string | null; server_id?: string | null; package_manager_override?: PackageManagerOverride | null }) {
+  async function buildProject(uploadId: string, options: { run_install: boolean; run_build: boolean; project_root?: string; runtime_override?: string | null; server_id?: string | null; package_manager_override?: PackageManagerOverride | null }) {
     if (running.current || busy) return
     const existingDraft = drafts[uploadId] || await run(uploadId, "build", () => buildApi.deliveryDraft(uploadId))
     if (!existingDraft) return
+    const resolvedRoot = options.project_root || existingDraft.project_root || "."
     const configuredDraft = await run(uploadId, "build", () => buildApi.saveDeliveryDraft(uploadId, deliveryDraftRequest(existingDraft, {
-      project_root: options.project_root, runtime_override: options.runtime_override === undefined ? existingDraft.runtime_override : options.runtime_override,
+      project_root: resolvedRoot, runtime_override: options.runtime_override === undefined ? existingDraft.runtime_override : options.runtime_override,
       server_id: options.server_id === undefined ? existingDraft.server_id : options.server_id,
       package_manager_override: options.package_manager_override === undefined ? existingDraft.package_manager_override : options.package_manager_override,
     })))
@@ -238,7 +252,7 @@ export function UploadsPage({ t }: { t: TFunction }) {
       setBuilds(previous => [build, ...previous.filter(item => item.id !== build.id)])
       const draft = configuredDraft
       if (draft) {
-        const saved = await run(uploadId, "build", () => buildApi.saveDeliveryDraft(uploadId, deliveryDraftRequest(draft, { build_id: build.id, deployment_id: null, project_root: options.project_root })).catch(error => { throw new Error(`Build ${build.id} was created. Task context could not be saved; open this build before retrying. ${String(error)}`) }))
+        const saved = await run(uploadId, "build", () => buildApi.saveDeliveryDraft(uploadId, deliveryDraftRequest(draft, { build_id: build.id, deployment_id: null, project_root: resolvedRoot })).catch(error => { throw new Error(`Build ${build.id} was created. Task context could not be saved; open this build before retrying. ${String(error)}`) }))
         if (!saved) return
         setDrafts(previous => ({ ...previous, [uploadId]: saved }))
         setSelectionDirty(false)
@@ -315,11 +329,11 @@ export function UploadsPage({ t }: { t: TFunction }) {
     ]} />
     <div className="delivery-focus-content">
       {loadError && <Alert variant="destructive" role="alert"><AlertDescription className="flex flex-wrap items-center justify-between gap-2"><span>{c.loadingFailed}: {loadError}</span><Button size="sm" variant="outline" disabled={loading} onClick={() => void loadUploads()}>{t("retry")}</Button></AlertDescription></Alert>}
-      {visibleActionError && <Alert variant="destructive" role="alert"><AlertDescription>{visibleActionError}</AlertDescription></Alert>}
+      {visibleActionError && <Alert variant="destructive" role="alert"><AlertDescription className="flex flex-wrap items-center justify-between gap-2"><span>{visibleActionError}</span>{selection && draftError && !drafts[selection.id] && <Button size="sm" variant="outline" disabled={busy} onClick={() => loadDeliveryDraft(selection.id)}>{t("retry")}</Button>}</AlertDescription></Alert>}
       {!selection ? <>
         <Segmented aria-label={zh ? "项目来源" : "Project source"} disabled={busy || gitState.pending} value={sourceMode} options={[{ value: "zip", label: "ZIP" }, { value: "git", label: zh ? "Git 仓库" : "Git repository" }]} onChange={value => setSourceMode(value as "zip" | "git")} />
         <div hidden={sourceMode !== "zip"}><UploadForm busy={busy} selectedFile={selectedFile} onFileChange={setSelectedFile} onUpload={() => void uploadZip()} t={t} actionContainer={sourceMode === "zip" ? actionContainer : undefined} /></div>
-        <div hidden={sourceMode !== "git"}><GitImportForm t={t} onState={setGitState} onImported={upload => { setUploads(previous => [upload, ...previous.filter(item => item.id !== upload.id)]); selectUpload(upload); setGitState({ dirty: false, pending: false }) }} /></div>
+        <div hidden={sourceMode !== "git"}><GitImportForm key={gitResetKey} t={t} onState={setGitState} onImported={upload => { setUploads(previous => [upload, ...previous.filter(item => item.id !== upload.id)]); selectUpload(upload); setGitState({ dirty: false, pending: false }) }} /></div>
       </> : <>
         {!loading && !loadError && !uploads.some(upload => upload.id === selection.id) && <Alert><AlertDescription>{c.removed}</AlertDescription></Alert>}
         <ProjectDetailPanel key={`project:${selection.id}:${drafts[selection.id] ? "ready" : "loading"}:${taskResetVersion}`} upload={selection} build={selectedBuild} deployment={selectedDeployment} busy={busy || !drafts[selection.id]} initialOptions={drafts[selection.id]} packageChoices={packageChoices[selection.id]} onSaveOptions={options => void saveBuildOptions(selection.id, options)} onDraftDirtyChange={setSelectionDirty} actionContainer={actionContainer} onBuild={options => void buildProject(selection.id, options)} onDeploy={(id, options) => void deployProject(id, options)} t={t} />
@@ -334,7 +348,7 @@ export function UploadsPage({ t }: { t: TFunction }) {
       <div className="delivery-focus-summary"><strong>{selection?.filename || selectedFile?.name || (sourceMode === "git" ? (zh ? "检查 Git 来源" : "Inspect Git source") : (zh ? "选择 ZIP 项目" : "Select a ZIP project"))}</strong>{selection && <span>{selection.id}</span>}</div>
       <div ref={setActionContainer} className="flex flex-wrap gap-2" />
     </footer>
-    <FormDialog className="upload-history-dialog max-w-5xl" bodyClassName="upload-history-dialog-body flex min-h-0 flex-col gap-4 overflow-hidden" open={historyOpen} title={zh ? "上传记录" : "Upload history"} closeLabel={t("close")} onClose={() => setHistoryOpen(false)} footer={null}
+    <FormDialog className="upload-history-dialog max-w-5xl" bodyClassName="upload-history-dialog-body flex min-h-0 flex-col gap-4 overflow-hidden" open={historyOpen} title={zh ? "上传记录" : "Upload history"} closeLabel={t("close")} error={historyOpen ? actionError?.message || null : null} onClose={() => setHistoryOpen(false)} footer={null}
       onCloseAutoFocus={event => {
         event.preventDefault()
         const target = historyTrigger.current
@@ -342,7 +356,7 @@ export function UploadsPage({ t }: { t: TFunction }) {
       }}>
       {loadError && <Alert variant="destructive"><AlertDescription className="flex flex-wrap items-center justify-between gap-2"><span>{c.loadingFailed}: {loadError}</span><Button size="sm" variant="outline" disabled={loading} onClick={() => void loadUploads()}>{t("retry")}</Button></AlertDescription></Alert>}
       <PageToolbar query={query} onQueryChange={setQuery} placeholder={`${t("search")} ${t("uploads")}`} resultCount={visibleUploads.length} resultLabel={t("uploads")} clearLabel={t("clearSearch")} />
-      <UploadList uploads={visibleUploads} builds={builds} deployments={deployments} selectedId={selectedUploadId} busy={busy} loading={loading} failed={Boolean(loadError)} filtered={Boolean(query.trim())} onSelect={id => void requestSelection(uploads.find(upload => upload.id === id) || null)} onDraft={id => void draftUpload(id)} onCreateBuild={id => { const upload = uploads.find(item => item.id === id); if (upload) void requestSelection(upload).then(allowed => { if (allowed) void buildProject(id, { run_install: true, run_build: true, project_root: "." }) }) }} onDelete={id => void deleteUpload(id)} t={t} />
+      <UploadList uploads={visibleUploads} builds={builds} deployments={deployments} selectedId={selectedUploadId} busy={busy} loading={loading} failed={Boolean(loadError)} filtered={Boolean(query.trim())} query={query} onSelect={id => void requestSelection(uploads.find(upload => upload.id === id) || null)} onDraft={id => void draftUpload(id)} onCreateBuild={id => { const upload = uploads.find(item => item.id === id); if (upload) void requestSelection(upload).then(allowed => { if (allowed) void buildProject(id, { run_install: true, run_build: true, project_root: drafts[id]?.project_root }) }) }} onDelete={id => void deleteUpload(id)} t={t} />
     </FormDialog>
     {confirmDialog}
   </div>

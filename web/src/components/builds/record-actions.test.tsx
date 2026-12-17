@@ -35,7 +35,7 @@ describe("构建和部署行操作常驻展示", () => {
   it("成功构建直接显示查看、日志、部署和删除，不重复入口", () => {
     expect(buildButtons("success")).toEqual([
       { label: "查看", disabled: false }, { label: "查看日志", disabled: false },
-      { label: t("deployBuild"), disabled: false }, { label: "删除记录", disabled: false },
+      { label: "配置并部署", disabled: false }, { label: "删除记录", disabled: false },
     ])
   })
   it("运行中保留停止入口和删除禁用，不能部署或重试", () => {
@@ -46,12 +46,12 @@ describe("构建和部署行操作常驻展示", () => {
   })
   it.each(["failed", "cancelled", "unsupported"])("%s 构建直接显示重试", status => {
     expect(buildButtons(status)).toContainEqual({ label: "重新构建", disabled: false })
-    expect(buildButtons(status).map(button => button.label)).not.toContain(t("deployBuild"))
+    expect(buildButtons(status).map(button => button.label)).not.toContain("配置并部署")
   })
   it("忙碌时禁用写操作，但仍可查看", () => {
     expect(buildButtons("success", true)).toEqual([
       { label: "查看", disabled: false }, { label: "查看日志", disabled: false },
-      { label: t("deployBuild"), disabled: true }, { label: "删除记录", disabled: true },
+      { label: "配置并部署", disabled: true }, { label: "删除记录", disabled: true },
     ])
   })
   it.each([false, true])("部署回滚由后端验证有效快照决定：%s", hasPrevious => {

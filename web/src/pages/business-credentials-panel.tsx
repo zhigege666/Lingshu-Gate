@@ -60,6 +60,7 @@ export function BusinessCredentialsPanel({ locale, t, scope }: Props) {
   const [editorError, setEditorError] = useState<string | null>(null)
   const [bindingCredentialId, setBindingCredentialId] = useState<string | null>(null)
   const [bindingDraft, setBindingDraft] = useState<BindingDraft>(emptyBinding)
+  const [syncAfterBind, setSyncAfterBind] = useState(false)
   const bindingBaseline = useRef(JSON.stringify(emptyBinding()))
   const [bindingError, setBindingError] = useState<string | null>(null)
   const bindingRevision = useRef(0)
@@ -81,6 +82,9 @@ export function BusinessCredentialsPanel({ locale, t, scope }: Props) {
   const selectedCredential = records.find(record => record.id === bindingCredentialId)
   const editingBinding = selectedCredential?.bindings.find(binding => binding.id === bindingDraft.id)
   const bindingTarget = targets?.servers.find(server => server.server_id === bindingDraft.server_id)
+  const pendingSyncBindings = selectedCredential && selectedCredential.enabled
+    ? selectedCredential.bindings.filter(binding => binding.enabled && (binding.sync_status !== "synced" || binding.synced_version !== selectedCredential.version))
+    : []
   const bindingPrefixes: ("agent_browser_" | "")[] = bindingDraft.id ? [bindingDraft.tool_prefix]
     : bindingTarget?.compatible_prefixes ?? (bindingTarget?.managed && bindingTarget.tool_prefix !== undefined ? [bindingTarget.tool_prefix] : ["agent_browser_", ""])
   const errors = validateBusinessCredentialDraft(draft, editor?.record != null)
@@ -188,7 +192,7 @@ export function BusinessCredentialsPanel({ locale, t, scope }: Props) {
   }
 
   function resetBinding() {
-    const next = emptyBinding(); setBindingDraft(next); bindingBaseline.current = JSON.stringify(next)
+    const next = emptyBinding(); setBindingDraft(next); setSyncAfterBind(false); bindingBaseline.current = JSON.stringify(next)
   }
 
   function openBindings(record: BusinessCredential, trigger: HTMLButtonElement) {
@@ -247,17 +251,73 @@ export function BusinessCredentialsPanel({ locale, t, scope }: Props) {
     const target = targets?.servers.find(server => server.server_id === bindingDraft.server_id)
     if (!editingBinding && !target?.compatible) { setBindingError(tx("该实例尚未满足绑定条件，请刷新目标列表。", "This instance does not meet binding requirements. Refresh the target list.")); return }
     if (!editingBinding && !bindingPrefixes.includes(bindingDraft.tool_prefix)) { setBindingError(tx("请明确选择该实例支持的工具契约。", "Explicitly choose a tool contract supported by this instance.")); return }
-    if (!editingBinding && !(await confirm({ title: tx("授权此 MCP 实例使用凭据？", "Authorize this MCP instance to use the credential?"),
-      description: `${selectedCredential.name} → ${target?.name || bindingDraft.server_id}. ${managedNotice()}`,
-      confirmText: tx("确认绑定", "Confirm binding") }))) return
     const record = selectedCredential
+    const shouldSyncAfterBind = !editingBinding && syncAfterBind && bindingDraft.enabled && record.enabled
+    if (!editingBinding && !(await confirm({ title: tx("授权此 MCP 实例使用凭据？", "Authorize this MCP instance to use the credential?"),
+      description: `${selectedCredential.name} → ${target?.name || bindingDraft.server_id}. ${managedNotice()}${shouldSyncAfterBind ? ` ${tx("确认后将立即同步当前版本密码到该节点。", "The current credential version will be synchronized immediately after saving.")}` : ""}`,
+      confirmText: tx("确认绑定", "Confirm binding") }))) return
     const body = { server_id: bindingDraft.server_id, adapter: "agent_browser" as const, tool_prefix: bindingDraft.tool_prefix,
       enabled: bindingDraft.enabled, expected_version: bindingCredentialVersion.current,
       ...(editingBinding ? { expected_revision: bindingRevision.current } : { confirm_managed_mode: true as const }) }
-    const ok = await mutate("binding-save", () => editingBinding
-      ? businessCredentialsApi.updateBinding(record.id, editingBinding.id, body)
-      : businessCredentialsApi.createBinding(record.id, body), tx("绑定已保存，尚未下发密码。", "Binding saved. Password synchronization is a separate action."), setBindingError)
-    if (ok && mounted.current) resetBinding()
+    let syncFailure: unknown = null
+    const ok = await mutate("binding-save", async () => {
+      if (editingBinding) {
+        await businessCredentialsApi.updateBinding(record.id, editingBinding.id, body)
+        return
+      }
+      const created = await businessCredentialsApi.createBinding(record.id, body)
+      if (shouldSyncAfterBind) {
+        try {
+          await businessCredentialsApi.sync(record.id, created.id, record.version, created.revision)
+        } catch (err) {
+          syncFailure = err
+        }
+      }
+    }, shouldSyncAfterBind
+      ? tx("绑定已保存并已向节点下发当前版本密码。", "Binding saved and current password synchronized.")
+      : tx("绑定已保存，尚未下发密码。", "Binding saved. Password synchronization is a separate action."), setBindingError)
+    if (ok && mounted.current) {
+      resetBinding()
+      if (syncFailure) {
+        setMessage(null)
+        setBindingError(`${tx("绑定已保存，但立即同步密码失败；请在列表中点击「同步密码」重试。", "Binding was saved, but immediate password sync failed. Retry Sync password in the list.")} (${errorMessage(syncFailure)})`)
+      }
+    }
+  }
+
+  async function syncAllPendingBindings(record: BusinessCredential, pendingBindings: BusinessCredentialBinding[]) {
+    if (mutationLock.current || !pendingBindings.length) return
+    mutationLock.current = true
+    setMutation("binding-sync-all")
+    setBindingError(null)
+    setMessage(null)
+    let succeeded = 0
+    const failedServers: string[] = []
+    try {
+      for (const binding of pendingBindings) {
+        try {
+          await businessCredentialsApi.sync(record.id, binding.id, record.version, binding.revision)
+          succeeded += 1
+        } catch {
+          failedServers.push(binding.server_id)
+        }
+      }
+      if (mounted.current) {
+        if (!failedServers.length) {
+          setMessage(tx(`已向 ${succeeded} 个节点同步当前版本密码。`, `Synchronized password to ${succeeded} node(s).`))
+        } else {
+          setBindingError(tx(
+            `已同步 ${succeeded} 个节点；以下节点失败，可单独重试：${failedServers.join("、")}`,
+            `Synchronized ${succeeded} node(s); failed for: ${failedServers.join(", ")}`,
+          ))
+        }
+      }
+    } finally {
+      if (mounted.current) await load()
+      if (mounted.current && bindingCredentialId) await loadSessions(bindingCredentialId)
+      mutationLock.current = false
+      if (mounted.current) setMutation("")
+    }
   }
 
   async function bindingAction(record: BusinessCredential, binding: BusinessCredentialBinding, action: "sync" | "deleteRemote" | "delete" | "toggle") {
@@ -301,7 +361,7 @@ export function BusinessCredentialsPanel({ locale, t, scope }: Props) {
   function managedNotice() { return tx("此实例将使用受管浏览器模式：每次调用必须指定 session，密码库直读和可跨会话、导出秘密的工具会被限制。建议使用专用 MCP 实例。", "This instance uses managed browser mode: every call needs an explicit session; direct vault access and tools that cross sessions or export secrets are restricted. Use a dedicated MCP instance.") }
   function fieldError(key: string) {
     if (!showValidation || !errors[key]) return null
-    return <span id={`business-${key}-error`} className="text-xs text-destructive">{errors[key] === "required" ? t("required")
+    return <span id={`business-${key}-error`} role="alert" className="text-xs text-destructive">{errors[key] === "required" ? t("required")
       : errors[key] === "http" ? tx("使用 HTTP 需要显式开启下方允许项。", "Explicitly allow HTTP below before using an HTTP site.")
       : errors[key] === "mask" ? tx("请填写真实的新值，不能提交掩码。", "Enter a replacement value; do not submit a mask.")
       : tx("请填写完整 HTTP(S) 地址，不含账号、密码或查询参数；允许 #/login 这类页面路径。", "Enter an absolute HTTP(S) URL without user info or query parameters. A route fragment such as #/login is allowed.")}</span>
@@ -365,6 +425,7 @@ export function BusinessCredentialsPanel({ locale, t, scope }: Props) {
       onCloseAutoFocus={event => { event.preventDefault(); (editorReturnFocus.current?.isConnected ? editorReturnFocus.current : createTrigger.current)?.focus() }}
       footer={<><Button variant="outline" disabled={pending} onClick={() => void closeEditor()}>{t("cancel")}</Button><Button form="business-credential-form" type="submit" disabled={pending || !secure}><KeyRound aria-hidden />{pending ? tx("保存中…", "Saving…") : t("save")}</Button></>}>
       <form id="business-credential-form" onSubmit={event => { event.preventDefault(); void saveCredential() }} className="business-credential-form">
+        {!secure && <div className="business-full-row"><Alert variant="destructive" role="alert"><AlertDescription>{tx("当前控制台不是 HTTPS 或本机地址，账号密码提交及保存已禁用。", "Saving is disabled because username and password submission requires HTTPS or a loopback console address.")}</AlertDescription></Alert></div>}
         {input("name", tx("凭据名称", "Credential name"))}
         <BusinessField id="business-enabled" label={tx("启用", "Enabled")} help={tx("停用立即阻止后续受控使用，不自动删除节点密码或退出网站。", "Disabling blocks subsequent managed use; node passwords and website sessions require separate cleanup.")} zh={zh}><Switch id="business-enabled" checked={draft.enabled} disabled={pending} onChange={enabled => setDraft(current => ({ ...current, enabled }))} /></BusinessField>
         {input("environment", tx("环境", "Environment"), tx("可选分类，例如测试或生产。", "Optional classification, such as test or production."))}{input("business_role", tx("业务角色", "Business role"), tx("可选分类，用于区分医生、护士、管理员等业务账号，不等于 Gate 的授权角色。", "Optional classification for accounts such as doctor, nurse, or administrator; this is separate from Gate authorization roles."))}
@@ -390,7 +451,7 @@ export function BusinessCredentialsPanel({ locale, t, scope }: Props) {
       className="business-binding-dialog" onCloseAutoFocus={event => { event.preventDefault(); bindingReturnFocus.current?.isConnected ? bindingReturnFocus.current.focus() : createTrigger.current?.focus() }}
       footer={<><Button variant="outline" disabled={pending} onClick={() => void closeBindings()}>{t("close")}</Button><Button type="submit" form="business-binding-form" disabled={pending || !selectedCredential || targetLoading || !targets}>{bindingDraft.id ? t("save") : tx("添加绑定", "Add binding")}</Button></>}>
       {selectedCredential ? <div className="flex min-w-0 flex-col gap-4">
-        <div className="business-binding-summary"><span>{tx("当前凭据版本", "Current credential version")} <strong>v{selectedCredential.version}</strong></span><Button size="sm" variant="outline" onClick={() => void copyPrompt(selectedCredential)}><Copy aria-hidden />{tx("复制调用示例", "Copy call example")}</Button><Button size="sm" variant="ghost" disabled={pending || loading || sessionLoading} onClick={() => { void load(); void loadSessions(selectedCredential.id) }}><RefreshCw aria-hidden />{t("refresh")}</Button></div>
+        <div className="business-binding-summary"><span>{tx("当前凭据版本", "Current credential version")} <strong>v{selectedCredential.version}</strong></span><Button size="sm" variant="outline" onClick={() => void copyPrompt(selectedCredential)}><Copy aria-hidden />{tx("复制调用示例", "Copy call example")}</Button>{pendingSyncBindings.length > 0 && <Button size="sm" variant="outline" disabled={pending || loading} onClick={() => void syncAllPendingBindings(selectedCredential, pendingSyncBindings)}>{mutation === "binding-sync-all" ? tx("同步中…", "Syncing…") : tx(`同步全部待更新 (${pendingSyncBindings.length})`, `Sync all pending (${pendingSyncBindings.length})`)}</Button>}<Button size="sm" variant="ghost" disabled={pending || loading || sessionLoading || targetLoading} onClick={() => { void load(); void loadTargets(); void loadSessions(selectedCredential.id) }}><RefreshCw aria-hidden />{t("refresh")}</Button></div>
         <p className="text-xs text-muted-foreground">{tx("Agent 使用 auth_login 的 name=gate:凭据ID 和独立 session。节点同步状态不代表业务登录已验证。凭据或节点密码版本变化后，请关闭旧会话并重新登录。", "Agents pass name=gate:credentialID and an isolated session to auth_login. Node synchronization does not verify website sign-in. After a credential or node password version changes, close old sessions and sign in again.")}</p>
         <div className="business-binding-list"><Table><TableHeader><TableRow><TableHead>{tx("MCP 实例", "MCP instance")}</TableHead><TableHead>{tx("版本与同步结果", "Version and synchronization")}</TableHead><TableHead>{tx("最近同步", "Last sync")}</TableHead><TableHead>{t("actions")}</TableHead></TableRow></TableHeader><TableBody>
           {!selectedCredential.bindings.length ? <TableEmptyRow colSpan={4} title={tx("尚未绑定节点，密码未下发。", "No nodes are bound; the password has not been distributed.")} /> : selectedCredential.bindings.map(binding => <TableRow key={binding.id}>
@@ -412,18 +473,23 @@ export function BusinessCredentialsPanel({ locale, t, scope }: Props) {
         <details className="business-form-section">
           <summary>{tx("浏览器会话", "Browser sessions")} · {sessionLoading ? tx("读取中…", "Loading…") : sessions.length}</summary>
           {!sessions.length ? <p className="text-xs text-muted-foreground">{sessionError ? tx("会话状态未能读取。", "Session state could not be read.") : tx("当前没有可见的受管会话。", "No managed sessions are visible.")}</p> : <div className="business-binding-list"><Table><TableHeader><TableRow><TableHead>{tx("节点 / 会话", "Node / session")}</TableHead><TableHead>{tx("状态", "State")}</TableHead><TableHead>{tx("凭据版本", "Credential version")}</TableHead><TableHead>{t("actions")}</TableHead></TableRow></TableHeader><TableBody>{sessions.map(session => <TableRow key={session.id}>
-            <TableCell><div>{session.server_id}</div><code>{session.logical_session}</code></TableCell><TableCell>{session.status === "active" ? tx("浏览器打开", "Browser open") : session.status === "unknown" ? tx("状态待核对", "State unconfirmed") : tx("已关闭", "Closed")}</TableCell><TableCell>v{session.credential_version}{session.status !== "closed" && session.credential_version !== selectedCredential.version && <div className="text-xs text-amber-700 dark:text-amber-400">{tx("凭据已更新，关闭后重新登录", "Credential updated; close and sign in again")}</div>}</TableCell><TableCell><Button size="sm" variant="outline" disabled={pending || session.status === "closed"} onClick={() => void closeSession(selectedCredential, session)}>{tx("关闭浏览器会话", "Close browser session")}</Button></TableCell>
+            <TableCell><div>{session.server_id}</div><code>{session.logical_session}</code></TableCell><TableCell>{session.status === "active" ? tx("浏览器打开", "Browser open") : session.status === "unknown" ? tx("状态待核对", "State unconfirmed") : tx("已关闭", "Closed")}</TableCell><TableCell>v{session.credential_version}{session.status !== "closed" && session.credential_version !== selectedCredential.version && <div className="text-xs text-warning">{tx("凭据已更新，关闭后重新登录", "Credential updated; close and sign in again")}</div>}</TableCell><TableCell><Button size="sm" variant="outline" disabled={pending || session.status === "closed"} onClick={() => void closeSession(selectedCredential, session)}>{tx("关闭浏览器会话", "Close browser session")}</Button></TableCell>
           </TableRow>)}</TableBody></Table></div>}
         </details>
         <form id="business-binding-form" className="business-form-section" onSubmit={event => { event.preventDefault(); void saveBinding() }}>
           <div className="flex items-center justify-between gap-3"><h3>{bindingDraft.id ? tx("编辑绑定", "Edit binding") : tx("绑定一个 MCP 实例", "Bind an MCP instance")}</h3>{bindingDraft.id && <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={async () => { if (!bindingDirty || await confirm({ title: tx("放弃绑定修改？", "Discard binding edits?"), description: tx("清除当前绑定表单中未保存的修改。", "Clears unsaved changes in the binding form."), destructive: true })) resetBinding() }}>{tx("取消编辑", "Cancel edit")}</Button>}</div>
           {targetError && <Alert variant="destructive" role="alert"><AlertDescription>{targetError}</AlertDescription><Button type="button" variant="outline" size="sm" disabled={pending || targetLoading} onClick={() => void loadTargets()}>{t("refresh")}</Button></Alert>}
           <BusinessField id="business-target" label={tx("MCP 实例", "MCP instance")} zh={zh}><Select getPopupContainer={dialogPopupContainer} id="business-target" showSearch optionFilterProp="label" value={bindingDraft.server_id || undefined} disabled={pending || Boolean(bindingDraft.id) || targetLoading || !targets} loading={targetLoading}
-            onChange={server_id => setBindingDraft(current => ({ ...current, server_id }))} placeholder={tx("选择已授权的目标实例", "Choose an authorized target instance")}
+            onChange={server_id => {
+              const server = targets?.servers.find(item => item.server_id === server_id)
+              const prefixes: ("agent_browser_" | "")[] = server?.compatible_prefixes ?? (server?.managed && server.tool_prefix !== undefined ? [server.tool_prefix] : ["agent_browser_", ""])
+              setBindingDraft(current => ({ ...current, server_id, tool_prefix: prefixes.includes(current.tool_prefix) ? current.tool_prefix : (prefixes[0] ?? "agent_browser_") }))
+            }} placeholder={tx("选择已授权的目标实例", "Choose an authorized target instance")}
             options={(targets?.servers || []).filter(server => bindingDraft.id || !selectedCredential.bindings.some(binding => binding.server_id === server.server_id)).map(server => ({ value: server.server_id, label: `${server.name} · ${server.server_id}${!server.compatible && server.reason ? ` · ${explainCode(server.reason) || server.reason}` : ""}`, disabled: !server.compatible }))} /></BusinessField>
           <BusinessField id="business-contract" label={tx("工具契约", "Tool contract")} help={tx("只显示该实例兼容的工具契约，请明确选择。保存时后端再次校验。原生需要启用 state 工具组。已保存绑定的实例与契约固定，变更时需清理旧绑定后新建。", "Choose explicitly from this instance's compatible tool contracts. The backend verifies it again on save. Native agent-browser requires the state tool group. Saved instance and contract pins are immutable; clean up the old binding before creating a replacement.")} zh={zh}><FilterRadio id="business-contract" hideLabel label={tx("工具契约", "Tool contract")} value={bindingDraft.tool_prefix || "short"} disabled={pending || Boolean(bindingDraft.id)} onChange={value => setBindingDraft(current => ({ ...current, tool_prefix: value === "short" ? "" : "agent_browser_" }))} options={bindingPrefixes.map(prefix => ({ value: prefix || "short", label: prefix ? "agent_browser_auth_*" : "auth_*" }))} /></BusinessField>
           <BusinessField id="business-binding-enabled" label={tx("启用绑定", "Enable binding")} zh={zh}><Switch id="business-binding-enabled" checked={bindingDraft.enabled} disabled={pending} onChange={enabled => setBindingDraft(current => ({ ...current, enabled }))} /></BusinessField>
-          <p className="text-xs text-muted-foreground">{tx("保存绑定不会自动下发密码。每个节点使用独立同步结果；停用不会删除节点密码，也不会退出网站。", "Saving a binding does not send its password. Each node tracks its own synchronization; disabling does not delete node passwords or sign out of websites.")}</p>
+          {!bindingDraft.id && <BusinessField id="business-binding-sync-now" label={tx("绑定后立即同步密码", "Sync password after binding")} help={tx("默认关闭。开启后在保存绑定并确认后立即把当前版本密码下发到该节点。", "Off by default. When enabled, synchronizes the current credential version immediately after saving the binding.")} zh={zh}><Switch id="business-binding-sync-now" checked={syncAfterBind} disabled={pending || !bindingDraft.enabled || !selectedCredential.enabled} onChange={setSyncAfterBind} /></BusinessField>}
+          <p className="text-xs text-muted-foreground">{tx("保存绑定不会默认自动下发密码，开启即时同步或点击列表「同步密码」均可完成下发。停用不会删除节点密码，也不会退出网站。", "Saving a binding only sends the password immediately when requested above or via Sync password. Disabling does not delete node passwords or sign out of websites.")}</p>
         </form>
       </div> : <p role="status">{loading ? t("loadingData") : tx("该凭据记录已不可用，请关闭并刷新列表。", "This credential is no longer available. Close and refresh the list.")}</p>}
     </FormDialog>

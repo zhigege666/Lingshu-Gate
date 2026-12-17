@@ -23,6 +23,15 @@ describe("personal grant list", () => {
   it.each(["Synthetic client", "synthetic-client", "Named read tool", "Named MCP", "synthetic-mcp", "synthetic-grant"])("searches names and identifiers across all loaded scope: %s", query => {
     expect(filterGrants([base], "active", query, now)).toEqual([base])
   })
+  it("matches continuous server_policies server_id during search", () => {
+    const continuousGrant: OAuthGrant = {
+      ...base,
+      tools: [],
+      server_policies: [{ server_id: "continuous-only-mcp", server_binding: "b1", mode: "continuous", access: "write" }],
+    }
+    expect(filterGrants([continuousGrant], "active", "continuous-only-mcp", now)).toEqual([continuousGrant])
+    expect(filterGrants([continuousGrant], "active", "nonexistent-mcp", now)).toEqual([])
+  })
   it("searches a 5000-tool, 100-MCP record beyond its first tool page", () => {
     const tools = Array.from({ length: 5000 }, (_, index) => ({ ...base.tools[0], id: `tool-${index}`, name: `Named tool ${index}`, server_id: `mcp-${Math.floor(index / 50)}`, server_name: `MCP ${Math.floor(index / 50)}` }))
     expect(filterGrants([{ ...base, tools }], "active", "Named tool 4999", now)).toHaveLength(1)

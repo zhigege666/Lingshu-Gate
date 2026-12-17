@@ -64,24 +64,29 @@ export function RuntimeCachePage({ t, locale = "en-US" }: { t: TFunction; locale
   async function clearCache(cache: RuntimeCacheEntry) {
     if (clearing.current || busy || error || cacheClearBlock(cache)) return
     clearing.current = true
+    const revision = ++generation.current
     try {
       if (!(await confirm({ title: t("confirmClearCache"), description: `${cache.name} · ${cache.path}\n${formatBytes(cache.size_bytes)} · ${cache.file_count} ${c.files}\n${c.impact}`, destructive: true }))) return
-      generation.current++
+      if (revision !== generation.current) return
       setBusy(true); setError(null); setMessage(null)
       const result = await api.clearRuntimeCache(cache.name)
+      if (revision !== generation.current) return
       setLastResult(result)
       if (!cacheCleanupConfirmed(result, cache.name)) throw new Error(c.clearFailed)
       setDetail(current => current?.name === cache.name ? result.after : current)
       setStatus(current => current ? { ...current, caches: current.caches.map(item => item.name === cache.name ? result.after : item), total_size_bytes: current.caches.reduce((total, item) => total + (item.name === cache.name ? 0 : item.size_bytes), 0) } : current)
       const alreadyEmpty = result.before.file_count === 0 && result.before.size_bytes === 0
       setMessage(`${alreadyEmpty ? c.alreadyEmpty : t("cacheCleared")}: ${cache.name}`)
-      try { setStatus(await api.runtimeCache()) }
-      catch { setError(c.refreshFailed) }
+      try {
+        const refreshed = await api.runtimeCache()
+        if (revision === generation.current) setStatus(refreshed)
+      }
+      catch { if (revision === generation.current) setError(c.refreshFailed) }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (revision === generation.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
       clearing.current = false
-      setBusy(false)
+      if (revision === generation.current) setBusy(false)
     }
   }
 
@@ -108,19 +113,21 @@ export function RuntimeCachePage({ t, locale = "en-US" }: { t: TFunction; locale
       {error && <Alert variant="destructive"><AlertDescription className="flex items-center justify-between gap-3"><span>{error}</span><Button variant="outline" size="sm" disabled={busy} onClick={() => void load()}>{t("retry")}</Button></AlertDescription></Alert>}
       <Card className="maintenance-list-card">
         <CardContent className="maintenance-list-content p-3 md:p-4">
-          <ListViewport viewport={paging.viewport} label={t("toolShowing")}>
+          <ListViewport viewport={paging.viewport} label={t("runtimeCache")}>
             <Table className="maintenance-table maintenance-cache-table">
             <TableHeader><TableRow><TableHead>{t("name")}</TableHead><TableHead>{t("path")}</TableHead><TableHead>{t("cacheSize")}</TableHead><TableHead>{t("fileCount")}</TableHead><TableHead>{c.access}</TableHead><TableHead>{t("lastModified")}</TableHead><TableHead>{t("actions")}</TableHead></TableRow></TableHeader>
             <TableBody>
-              {filteredCaches.length === 0 ? <TableEmptyRow colSpan={7} title={busy ? t("loadingData") : error ? t("error") : query.trim() ? t("noMatchingRecords") : t("noData")} /> : paging.items.map((cache) => <TableRow key={cache.name} className="cursor-pointer" onClick={() => setDetail(cache)}>
+              {filteredCaches.length === 0 ? <TableEmptyRow colSpan={7} title={busy ? t("loadingData") : error ? t("error") : query.trim() ? t("noMatchingRecords") : t("noData")} /> : paging.items.map((cache) => {
+                const block = cacheClearBlock(cache)
+                return <TableRow key={cache.name} className="cursor-pointer" onClick={() => setDetail(cache)}>
                 <TableCell><button type="button" className="text-left underline underline-offset-4" onClick={e => { e.stopPropagation(); setDetail(cache) }}><code>{cache.name}</code></button><div className="maintenance-row-summary">{accessBadge(cache, locale)}<span>{formatBytes(cache.size_bytes)} · {cache.file_count} {c.files}</span></div></TableCell>
                 <TableCell className="text-xs"><span className="maintenance-cache-path" title={cache.path}>{cache.path}</span></TableCell>
                 <TableCell>{formatBytes(cache.size_bytes)}</TableCell>
                 <TableCell>{cache.file_count}</TableCell>
-                <TableCell>{accessBadge(cache, locale)}</TableCell>
+                <TableCell>{accessBadge(cache, locale)}{block && <div className="mt-1 text-xs text-muted-foreground">{c[block]}</div>}</TableCell>
                 <TableCell className="whitespace-nowrap text-xs">{formatDateTime(cache.last_modified_at)}</TableCell>
-                <TableCell onClick={(event) => event.stopPropagation()}><ActionMenu inline label={t("actions")}><ActionMenuItem onClick={() => setDetail(cache)}>{t("detail")}</ActionMenuItem><ActionMenuItem destructive={!cacheClearBlock(cache)} disabled={busy || Boolean(error) || Boolean(cacheClearBlock(cache))} title={cacheClearBlock(cache) ? c[cacheClearBlock(cache)!] : undefined} onClick={() => void clearCache(cache)}>{cacheClearBlock(cache) === "emptyHint" ? c.empty : cacheClearBlock(cache) ? c.unchanged : t("clearCache")}</ActionMenuItem></ActionMenu></TableCell>
-              </TableRow>)}
+                <TableCell onClick={(event) => event.stopPropagation()}><ActionMenu inline label={t("actions")}><ActionMenuItem onClick={() => setDetail(cache)}>{t("detail")}</ActionMenuItem><ActionMenuItem destructive={!block} disabled={busy || Boolean(error) || Boolean(block)} title={block ? c[block] : undefined} onClick={() => void clearCache(cache)}>{block === "emptyHint" ? c.empty : block ? c.unchanged : t("clearCache")}</ActionMenuItem></ActionMenu></TableCell>
+              </TableRow>})}
             </TableBody>
           </Table>
             </ListViewport>

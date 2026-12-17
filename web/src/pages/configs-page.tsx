@@ -2,7 +2,8 @@ import { FORM_COPY } from "@/features/mcp-config/copy"
 import { useRemainingViewport } from "@/components/use-remaining-viewport"
 import "./maintenance-lists.css"
 import { ListPagination, ListViewport, useListPage } from "@/components/list-pagination"
-import { useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { Radio } from "antd"
 import { Edit3, Play, Plus, RefreshCcw, Trash2 } from "lucide-react"
 import { FormDialog } from "@/components/form-dialog"
 import { useConfirm } from "@/components/confirm-dialog"
@@ -23,6 +24,7 @@ export function ConfigsPage(props: {
   t: TFunction
   configs: McpConfig[]
   configErrors: string[]
+  loadError?: string | null
   selectedConfigId: string
   configText: string
   busy: boolean
@@ -36,25 +38,32 @@ export function ConfigsPage(props: {
   onApplyConfig: (id: string) => void
   onDeleteConfig: (id: string) => void
   onConfigTextChange: (value: string) => void
-  onSaveConfig: (value?: string, httpTrust?: HttpTrustSaveOptions) => Promise<void>
+  onSaveConfig: (value?: string, httpTrust?: HttpTrustSaveOptions, options?: { apply?: boolean; start?: boolean }) => Promise<void>
 }) {
-  const { locale, t, configs, configErrors, selectedConfigId, configText, busy, editorOpen, onCloseEditor, onNewConfig, onReloadConfigs, onEditConfig, onApplyConfig, onDeleteConfig, onConfigTextChange, onSaveConfig } = props
+  const { locale, t, configs, configErrors, loadError, selectedConfigId, configText, busy, editorOpen, onCloseEditor, onNewConfig, onReloadConfigs, onEditConfig, onApplyConfig, onDeleteConfig, onConfigTextChange, onSaveConfig } = props
   const remainingViewport = useRemainingViewport()
   const [query, setQuery] = useState("")
   const zh = locale === "zh-CN"
   const { confirm, confirmDialog } = useConfirm(t, true)
   const [editorPending, setEditorPending] = useState(false)
   const [editorDraftDirty, setEditorDraftDirty] = useState(false)
+  const [applyAfterSave, setApplyAfterSave] = useState(false)
   const [footerContainer, setFooterContainer] = useState<HTMLDivElement | null>(null)
   const editorReturnFocus = useRef<HTMLElement | null>(null)
   const newConfigButton = useRef<HTMLButtonElement | null>(null)
-  const session = useRef({ open: false, initialText: configText })
-  if (editorOpen && !session.current.open) session.current.initialText = configText
-  session.current.open = editorOpen
+  const [initialText, setInitialText] = useState(configText)
+  const prevSession = useRef({ open: false, id: selectedConfigId })
+  useEffect(() => {
+    if (editorOpen && (!prevSession.current.open || prevSession.current.id !== selectedConfigId)) {
+      setInitialText(configText)
+      setApplyAfterSave(false)
+    }
+    prevSession.current = { open: editorOpen, id: selectedConfigId }
+  }, [editorOpen, selectedConfigId, configText])
 
   async function closeEditor() {
     if (busy || editorPending) return
-    if ((editorDraftDirty || configText !== session.current.initialText) && !(await confirm({
+    if ((editorDraftDirty || configText !== initialText) && !(await confirm({
       title: zh ? "放弃未保存的配置？" : "Discard unsaved config changes?",
       description: zh ? "关闭后，本次修改将丢失。已保存配置不会改变。" : "Closing discards this draft. The saved config remains unchanged.",
       confirmText: zh ? "放弃修改" : "Discard changes",
@@ -86,16 +95,16 @@ export function ConfigsPage(props: {
     const mode = runtimeModeFromManifest(config.manifest)
     switch (mode) {
       case "managed_stdio":
-        return <Badge variant="outline" className="bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20 font-mono text-[11px]">{FORM_COPY[props.locale].managedStdio}</Badge>
+        return <Badge variant="outline" className="border-primary/25 bg-primary/10 text-primary font-mono text-[11px]">{FORM_COPY[props.locale].managedStdio}</Badge>
       case "managed_http":
-        return <Badge variant="outline" className="bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20 font-mono text-[11px]">{FORM_COPY[props.locale].managedHttp}</Badge>
+        return <Badge variant="secondary" className="border-border bg-accent text-accent-foreground font-mono text-[11px]">{FORM_COPY[props.locale].managedHttp}</Badge>
       case "external_http":
-        return <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20 font-mono text-[11px]">{FORM_COPY[props.locale].externalHttp}</Badge>
+        return <Badge variant="success" className="font-mono text-[11px]">{FORM_COPY[props.locale].externalHttp}</Badge>
       case "managed_container_stdio":
-        return <Badge variant="outline" className="bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20 font-mono text-[11px]">{FORM_COPY[props.locale].containerStdio}</Badge>
+        return <Badge variant="outline" className="border-primary/25 bg-primary/10 text-primary font-mono text-[11px]">{FORM_COPY[props.locale].containerStdio}</Badge>
       case "advanced":
       default:
-        return <Badge variant="outline" className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 font-mono text-[11px]">{FORM_COPY[props.locale].advancedMode}</Badge>
+        return <Badge variant="warning" className="font-mono text-[11px]">{FORM_COPY[props.locale].advancedMode}</Badge>
     }
   }
 
@@ -129,7 +138,7 @@ export function ConfigsPage(props: {
               </TableHeader>
               <TableBody>
                 {filteredConfigs.length === 0 ? (
-                  <TableEmptyRow colSpan={5} title={busy ? t("loadingData") : configErrors.length ? t("error") : query.trim() && configs.length ? t("noMatchingRecords") : t("noData")} />
+                  <TableEmptyRow colSpan={5} title={busy ? t("loadingData") : (loadError || configErrors.length) ? t("error") : query.trim() && configs.length ? t("noMatchingRecords") : t("noData")} action={busy ? undefined : query.trim() && configs.length ? <Button size="sm" variant="outline" onClick={() => setQuery("")}>{t("clearSearch")}</Button> : !(loadError || configErrors.length) && configs.length === 0 ? <Button size="sm" variant="outline" onClick={handleCreateNew}>{zh ? "新建配置" : "New Config"}</Button> : undefined} />
                 ) : paging.items.map((config) => {
                   const isSelected = selectedConfigId === config.id
                   const name = typeof config.manifest?.name === "string" ? config.manifest.name : null
@@ -206,7 +215,7 @@ export function ConfigsPage(props: {
       </Card>
 
       <FormDialog
-        dirty={editorDraftDirty || configText !== session.current.initialText}
+        dirty={editorDraftDirty || configText !== initialText}
         open={editorOpen}
         title={selectedConfigId ? `${t("edit")} · ${selectedConfigId}` : (zh ? "新建 MCP 配置" : "New MCP config")}
         closeLabel={zh ? "关闭编辑器" : "Close editor"}
@@ -223,6 +232,23 @@ export function ConfigsPage(props: {
         className="manifest-dialog"
         footer={<div ref={setFooterContainer} className="w-full" />}
       >
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2">
+          <Radio.Group
+            aria-label={zh ? "保存方式" : "Save behavior"}
+            disabled={busy || editorPending}
+            value={applyAfterSave}
+            onChange={event => setApplyAfterSave(event.target.value as boolean)}
+            options={[
+              { value: false, label: zh ? "仅保存（未生效）" : "Save only (not applied)" },
+              { value: true, label: zh ? "保存并应用启动" : "Save, apply and start" },
+            ]}
+          />
+          <span className="text-xs text-muted-foreground">
+            {applyAfterSave
+              ? (zh ? "保存后将按配置应用并尝试启动或重启该服务（仍需确认）。" : "Applies and starts/restarts the service after confirmation.")
+              : (zh ? "仅写入配置清单，不改变当前运行中的实例。" : "Writes the manifest without altering the running instance.")}
+          </span>
+        </div>
         <McpConfigEditor
           key={selectedConfigId || "new"}
           locale={locale}
@@ -230,7 +256,18 @@ export function ConfigsPage(props: {
           savedConfigDigest={configs.find(config => config.id === selectedConfigId)?.digest ?? undefined}
           value={configText}
           onChange={onConfigTextChange}
-          onSave={onSaveConfig}
+          onSave={async (value, httpTrust) => {
+            if (!applyAfterSave) {
+              await onSaveConfig(value, httpTrust)
+              return
+            }
+            if (!(await confirm({
+              title: zh ? "保存并应用启动配置？" : "Save, apply, and start configuration?",
+              description: zh ? "保存后将立即应用配置并启动或重启该 MCP 服务；若服务正在运行，现有连接会中断。" : "Saves, applies, and starts/restarts this MCP service immediately. Active connections will be interrupted if already running.",
+              confirmText: zh ? "保存并应用启动" : "Save, apply and start",
+            }))) return
+            await onSaveConfig(value, httpTrust, { apply: true, start: true })
+          }}
           onClose={() => void closeEditor()}
           onPendingChange={setEditorPending}
           onDraftDirtyChange={setEditorDraftDirty}

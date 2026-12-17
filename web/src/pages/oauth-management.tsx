@@ -111,10 +111,18 @@ export function BuiltinOAuthInfrastructure({ locale, t }: Props) {
     finally { lock.current = false; setBusy(false) }
   }
   async function saveConfig() {
-    if (!config) return
+    if (!config || busy || lock.current) return
     if (draft.enabled && !config.enabled && !canEnableOAuth(keys)) { setError(zh ? "先读取并确认活动签名密钥，再启用 OAuth。" : "Read and confirm an active signing key before enabling OAuth."); return }
-    if (draft.enabled && !config.enabled && !(await confirm({ title: zh ? "启用内置 OAuth？" : "Enable built-in OAuth?", description: zh ? `将为 ${draft.resource} 启用授权服务。请先登记客户端、核对公开路径和 TLS。此操作不验证 ChatGPT 连接。` : `Enable the authorization server for ${draft.resource}. Register clients and review public paths and TLS first. This does not verify the ChatGPT connection.`, confirmText: zh ? "启用" : "Enable", cancelText: t("cancel") }))) return
-    if (!draft.enabled && config.enabled && !(await confirm({ title: zh ? "关闭内置 OAuth？" : "Disable built-in OAuth?", description: zh ? "现有令牌族将撤销，下一次请求被拒绝；重新启用后需要重新授权。" : "Existing token families will be revoked and their next request denied. New authorization is required after re-enabling.", confirmText: zh ? "关闭 OAuth" : "Disable OAuth", cancelText: t("cancel"), destructive: true }))) return
+    if ((draft.enabled && !config.enabled) || (!draft.enabled && config.enabled)) {
+      lock.current = true
+      let confirmed = false
+      try {
+        confirmed = draft.enabled && !config.enabled
+          ? await confirm({ title: zh ? "启用内置 OAuth？" : "Enable built-in OAuth?", description: zh ? `将为 ${draft.resource} 启用授权服务。请先登记客户端、核对公开路径和 TLS。此操作不验证 ChatGPT 连接。` : `Enable the authorization server for ${draft.resource}. Register clients and review public paths and TLS first. This does not verify the ChatGPT connection.`, confirmText: zh ? "启用" : "Enable", cancelText: t("cancel") })
+          : await confirm({ title: zh ? "关闭内置 OAuth？" : "Disable built-in OAuth?", description: zh ? "现有令牌族将撤销，下一次请求被拒绝；重新启用后需要重新授权。" : "Existing token families will be revoked and their next request denied. New authorization is required after re-enabling.", confirmText: zh ? "关闭 OAuth" : "Disable OAuth", cancelText: t("cancel"), destructive: true })
+      } finally { lock.current = false }
+      if (!confirmed) return
+    }
     await mutate(async () => { const next = await oauthRequest<OAuthConfig>("/v1/auth/oauth/config", { ...draft, expected_revision: config.revision }, "PUT"); acceptConfig(next); setConfigLoadError(""); setManagementRefreshVersion(current => current + 1); setNotice(zh ? "配置已保存；连接尚未验证。" : "Configuration saved; connectivity has not been verified.") })
   }
   async function refreshKeys() {
@@ -131,7 +139,13 @@ export function BuiltinOAuthInfrastructure({ locale, t }: Props) {
     })
   }
   async function rotateKey() {
-    if (!(await confirm({ title: zh ? "生成或轮换签名密钥？" : "Generate or rotate signing key?", description: zh ? "新私钥将加密保存。旧公钥保留 10 分钟以验证已有访问令牌；不会输出私钥。" : "The new private key is encrypted at rest. Old public keys remain for 10 minutes to validate existing access tokens. Private keys are never returned.", confirmText: zh ? "生成密钥" : "Generate key", cancelText: t("cancel") }))) return
+    if (busy || lock.current) return
+    lock.current = true
+    let confirmed = false
+    try {
+      confirmed = await confirm({ title: zh ? "生成或轮换签名密钥？" : "Generate or rotate signing key?", description: zh ? "新私钥将加密保存。旧公钥保留 10 分钟以验证已有访问令牌；不会输出私钥。" : "The new private key is encrypted at rest. Old public keys remain for 10 minutes to validate existing access tokens. Private keys are never returned.", confirmText: zh ? "生成密钥" : "Generate key", cancelText: t("cancel") })
+    } finally { lock.current = false }
+    if (!confirmed) return
     await mutate(async () => {
       setKeys({ phase: "loading" })
       try {
@@ -143,6 +157,33 @@ export function BuiltinOAuthInfrastructure({ locale, t }: Props) {
       } catch (cause) { setKeys({ phase: "error" }); throw cause }
     })
   }
+  async function saveConfigAndGenerateKey() {
+    if (!config || busy || lock.current || config.enabled || !draft.issuer.trim() || !draft.resource.trim()) return
+    lock.current = true
+    let confirmed = false
+    try {
+      confirmed = await confirm({
+        title: zh ? "保存地址并生成签名密钥？" : "Save URLs and generate signing key?",
+        description: zh ? "将先保存当前签发地址与 MCP 地址（暂不启用 OAuth），随后立即生成加密保存的签名密钥。" : "Saves the Issuer and MCP URLs (keeping OAuth disabled for now), then immediately generates an encrypted signing key.",
+        confirmText: zh ? "保存并生成密钥" : "Save and generate key",
+        cancelText: t("cancel"),
+      })
+    } finally { lock.current = false }
+    if (!confirmed) return
+    await mutate(async () => {
+      const saved = await oauthRequest<OAuthConfig>("/v1/auth/oauth/config", { issuer: draft.issuer, resource: draft.resource, enabled: false, expected_revision: config.revision }, "PUT")
+      acceptConfig(saved)
+      setConfigLoadError("")
+      setKeys({ phase: "loading" })
+      try {
+        await oauthRequest<OAuthConfig>("/v1/auth/oauth/keys/rotate", {})
+        const refreshed = await oauthRequest<OAuthConfig>("/v1/auth/oauth/config")
+        acceptConfig(refreshed)
+        setManagementRefreshVersion(current => current + 1)
+        setNotice(zh ? "地址已保存且签名密钥已生成，现在可以启用 OAuth。" : "URLs saved and signing key generated. You can now enable OAuth.")
+      } catch (cause) { setKeys({ phase: "error" }); throw cause }
+    })
+  }
   function edit(client: OAuthClient | null = null) {
     const next = client ? { name: client.name, redirect_uris: [...client.redirect_uris], scopes: [...client.scopes], resources: [...(client.resources || ["business"])], enabled: client.enabled } : newClient()
     setNotice(""); setEditing(client); setClientDraft(next); baseline.current = JSON.stringify(next); setFormError(""); setOpen(true)
@@ -151,20 +192,27 @@ export function BuiltinOAuthInfrastructure({ locale, t }: Props) {
     await mutate(async () => {
       const result = await oauthRequest<{ client: OAuthClient; client_secret?: string }>(editing ? `/v1/auth/oauth/clients/${editing.id}` : "/v1/auth/oauth/clients", editing ? { ...clientDraft, expected_revision: editing.revision } : { name: clientDraft.name, redirect_uris: clientDraft.redirect_uris, scopes: clientDraft.scopes, resources: clientDraft.resources }, editing ? "PATCH" : "POST")
       setClients(current => [result.client, ...current.filter(client => client.id !== result.client.id)]); setOpen(false)
-      if (result.client_secret) { secretTrigger.current = detailTrigger.current; setOneTime({ client: result.client, client_secret: result.client_secret }); setCopied(false) }
+      if (result.client_secret) { secretTrigger.current = detailTrigger.current; setFormError(""); setOneTime({ client: result.client, client_secret: result.client_secret }); setCopied(false) }
       setNotice(zh ? "客户端已保存。" : "Client saved.")
     }, true)
   }
   async function clientAction(client: OAuthClient, rotate: boolean) {
+    if (busy || lock.current) return
     const trigger = clientActionTrigger.current
-    if (!(await confirm({ title: rotate ? zh ? "轮换客户端密钥？" : "Rotate client secret?" : client.enabled ? zh ? "停用客户端？" : "Disable client?" : zh ? "启用客户端？" : "Enable client?", description: `${client.name} (${client.id}) — ${rotate ? zh ? "旧密钥立即失效，已有令牌族撤销，需要重新连接。" : "The old secret stops working immediately and existing token families are revoked. Reconnect the client." : zh ? "停用时下一次请求即拒绝；重新启用不恢复已撤销的令牌族。" : "Disabling denies the next request; enabling does not restore revoked token families."}`, confirmText: rotate ? zh ? "轮换密钥" : "Rotate secret" : client.enabled ? zh ? "停用" : "Disable" : zh ? "启用" : "Enable", cancelText: t("cancel"), destructive: rotate || client.enabled, returnFocus: trigger }))) return
+    lock.current = true
+    let confirmed = false
+    try {
+      confirmed = await confirm({ title: rotate ? zh ? "轮换客户端密钥？" : "Rotate client secret?" : client.enabled ? zh ? "停用客户端？" : "Disable client?" : zh ? "启用客户端？" : "Enable client?", description: `${client.name} (${client.id}) — ${rotate ? zh ? "旧密钥立即失效，已有令牌族撤销，需要重新连接。" : "The old secret stops working immediately and existing token families are revoked. Reconnect the client." : zh ? "停用时下一次请求即拒绝；重新启用不恢复已撤销的令牌族。" : "Disabling denies the next request; enabling does not restore revoked token families."}`, confirmText: rotate ? zh ? "轮换密钥" : "Rotate secret" : client.enabled ? zh ? "停用" : "Disable" : zh ? "启用" : "Enable", cancelText: t("cancel"), destructive: rotate || client.enabled, returnFocus: trigger })
+    } finally { lock.current = false }
+    if (!confirmed) return
     let revealedSecret = false
-    await mutate(async () => { const result = await oauthRequest<{ client: OAuthClient; client_secret?: string }>(`/v1/auth/oauth/clients/${client.id}`, { name: client.name, redirect_uris: client.redirect_uris, scopes: client.scopes, enabled: rotate ? client.enabled : !client.enabled, expected_revision: client.revision, rotate_secret: rotate }, "PATCH"); setClients(current => current.map(item => item.id === client.id ? result.client : item)); if (result.client_secret) { revealedSecret = true; secretTrigger.current = trigger; setOneTime({ client: result.client, client_secret: result.client_secret }); setCopied(false) } })
+    await mutate(async () => { const result = await oauthRequest<{ client: OAuthClient; client_secret?: string }>(`/v1/auth/oauth/clients/${client.id}`, { name: client.name, redirect_uris: client.redirect_uris, scopes: client.scopes, enabled: rotate ? client.enabled : !client.enabled, expected_revision: client.revision, rotate_secret: rotate }, "PATCH"); setClients(current => current.map(item => item.id === client.id ? result.client : item)); if (result.client_secret) { revealedSecret = true; secretTrigger.current = trigger; setFormError(""); setOneTime({ client: result.client, client_secret: result.client_secret }); setCopied(false) } })
     if (!revealedSecret) requestAnimationFrame(() => { if (trigger?.isConnected) trigger.focus({ preventScroll: true }) })
   }
   function closeSavedSecret() { setOneTime(null); setCopied(false); setFormError("") }
   async function requestSecretClose() {
     if (!oneTime || secretClosePending.current) return
+    if (copied) { closeSavedSecret(); return }
     secretClosePending.current = true
     try {
       if (await confirm({ title: zh ? "关闭后无法再次查看密钥" : "The secret cannot be viewed after closing", description: zh ? "请先保存到客户端的安全秘密配置中。复制到剪贴板不代表已安全保存；继续关闭后只能通过轮换获得新密钥。" : "Store it in the client's secure secret configuration first. Copying to the clipboard is not confirmation of safe storage. After closing, only rotation can provide a new secret.", confirmText: zh ? "已安全保存，关闭" : "Stored safely, close", cancelText: zh ? "保留密钥窗口" : "Keep secret open" })) closeSavedSecret()
@@ -231,6 +279,7 @@ export function BuiltinOAuthInfrastructure({ locale, t }: Props) {
             </Form.Item>
             <div className="oauth-actions oauth-config-actions">
               <Button disabled={busy || !config || !configDirty} onClick={() => { if (config) { automaticResource.current = null; setDraft({ issuer: config.issuer, resource: config.resource, enabled: config.enabled }) } }}>{zh ? "放弃配置修改" : "Discard configuration edits"}</Button>
+              {config && !config.enabled && keys.phase === "ready" && keys.count === 0 && configDirty && <Button disabled={busy || !draft.issuer.trim() || !draft.resource.trim()} onClick={() => void saveConfigAndGenerateKey()}>{zh ? "保存地址并生成密钥" : "Save URLs & generate key"}</Button>}
               <Button type="primary" htmlType="submit" aria-label={t("save")} aria-busy={busy} loading={busy} disabled={busy || !config || !configDirty}>{t("save")}</Button>
             </div>
           </Form>
@@ -285,7 +334,7 @@ export function BuiltinOAuthInfrastructure({ locale, t }: Props) {
         {editing && <Form.Item label={zh ? "客户端可用" : "Client enabled"}><Switch aria-label={zh ? "客户端可用" : "Client enabled"} disabled={busy} checked={clientDraft.enabled} onChange={enabled => setClientDraft(current => ({ ...current, enabled }))} /></Form.Item>}
       </Form>
     </FormDialog>
-    <FormDialog open={Boolean(oneTime)} className="oauth-client-dialog oauth-secret-dialog" title={zh ? "仅展示一次的客户端密钥" : "One-time client secret"} closeLabel={t("close")} onClose={() => void requestSecretClose()} onCloseAutoFocus={event => { if (secretTrigger.current?.isConnected) { event.preventDefault(); secretTrigger.current.focus({ preventScroll: true }) } }} dirty={true} pending={false} error={formError} footer={<Button type="primary" onClick={closeSavedSecret}>{zh ? "已保存，关闭" : "Saved, close"}</Button>}>
+    <FormDialog open={Boolean(oneTime)} className="oauth-client-dialog oauth-secret-dialog" title={zh ? "仅展示一次的客户端密钥" : "One-time client secret"} closeLabel={t("close")} onClose={() => void requestSecretClose()} onCloseAutoFocus={event => { if (secretTrigger.current?.isConnected) { event.preventDefault(); secretTrigger.current.focus({ preventScroll: true }) } }} dirty={!copied} pending={false} error={formError} footer={<Button type="primary" onClick={closeSavedSecret}>{zh ? "已保存，关闭" : "Saved, close"}</Button>}>
       {oneTime && <div className="space-y-4"><Alert type="warning" title={zh ? "关闭后无法再次查看。请保存到客户端的秘密配置中。" : "This secret cannot be viewed after closing. Store it in the client's secret configuration."} description={zh ? "复制到剪贴板不代表已安全保存。" : "Copying to the clipboard is not confirmation of safe storage."} /><label className="oauth-secret-field">Client ID<Input readOnly value={oneTime.client.id} /></label><label className="oauth-secret-field">Client Secret<Input.Password readOnly autoComplete="off" value={oneTime.client_secret} /></label><Button onClick={async () => { try { await navigator.clipboard.writeText(oneTime.client_secret); setCopied(true) } catch { setCopied(false); setFormError(zh ? "复制失败，请手工保存密钥。" : "Copy failed; save the secret manually.") } }}>{copied ? zh ? "已复制" : "Copied" : zh ? "复制密钥" : "Copy secret"}</Button></div>}
     </FormDialog>{confirmDialog}<Toaster toast={toast} onClose={dismissToast} closeLabel={t("close")} />
   </div>

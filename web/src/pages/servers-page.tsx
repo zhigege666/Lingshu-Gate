@@ -58,6 +58,7 @@ export function ServersPage(props: Props) {
   const zh = locale === "zh-CN"
   const [directoryView, setDirectoryView] = useState("instances")
   const [groupBusy, setGroupBusy] = useState(false)
+  const [groupSelected, setGroupSelected] = useState(false)
   const screens = Grid.useBreakpoint()
   const workspace = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -145,6 +146,12 @@ export function ServersPage(props: Props) {
   const preview = visible && props.canReadTools && !props.toolsError ? toTools(visible.map(tool => asRecord(tool))) : []
   const classifications = states.overview?.classifications
   const published = classifications?.filter(item => item.status === "published" && asRecord(item.evidence.lifecycle).status !== "retired").length
+  const pendingReviewCount = classifications ? classifications.filter(item => item.status !== "published" && asRecord(item.evidence.lifecycle).status !== "retired").length : 0
+  const pendingReviewNotice = props.canManageClassifications && !states.overview?.loading && !states.overview?.classificationError && pendingReviewCount > 0 ? (
+    <Alert className="service-panel-error" type="info" showIcon
+      title={locale === "zh-CN" ? `当前服务有 ${pendingReviewCount} 个工具待审核发布，审核发布后才可被客户端调用` : `${pendingReviewCount} tool(s) need classification review and publishing before callers can invoke them`}
+      action={<Button size="small" type="primary" onClick={() => props.onNavigate("toolClassifications")}>{locale === "zh-CN" ? "前往审核发布" : "Review & publish"}</Button>} />
+  ) : null
   const classificationByName = useMemo(() => {
     const result = new Map<string, ToolClassification>()
     for (const item of classifications || []) {
@@ -209,6 +216,7 @@ export function ServersPage(props: Props) {
     {states.overview?.error && <Alert className="service-panel-error" type="warning" showIcon title={c.loadFailed} description={states.overview.error} action={<Button onClick={() => void load("overview", true)}>{c.retry}</Button>} />}
     {(server.last_error || server.restore_blocked_reason) && <Alert className="service-panel-error" type={isPlannedDisabled(server) ? "info" : "error"} showIcon title={isPlannedDisabled(server) ? c.disabled : c.lastError} description={isPlannedDisabled(server) ? c.disabledHint : [server.last_error, server.restore_blocked_reason].find(reason => reason && reason !== "Server is disabled") || server.last_error || server.restore_blocked_reason}
       action={isPlannedDisabled(server) ? <Button disabled={props.busy || Boolean(requestedConfigId)} onClick={() => { setRequestedConfigId(server.id); setTab("configuration"); void load("configuration", true) }}>{c.editAndEnable}</Button> : undefined} />}
+    {pendingReviewNotice}
     <div className="service-summary-grid">
       <section>
         <h2 className="service-section-title"><CodeOutlined aria-hidden="true" />{c.connection}</h2>
@@ -229,7 +237,7 @@ export function ServersPage(props: Props) {
           <dt>{c.published}</dt><dd>{!props.canManageClassifications ? c.noClassificationAccess : states.overview?.loading ? c.loading : states.overview?.classificationError ? c.unread : published === undefined ? c.unread : <Button type="link" size="small" style={{ padding: 0, height: "auto" }} onClick={() => props.onNavigate("toolClassifications")} aria-label={`${c.openClassification} · ${published}`}>{published}<ArrowRightOutlined /></Button>}</dd>
           <dt>{c.visible}</dt><dd>{!props.canReadTools ? c.noToolsAccess : props.toolsError ? c.visibleError : visible === null ? c.loading : visible.length}</dd>
           <dd className="service-fact-note service-fact-note-wide">{c.visibleHint}</dd>
-          <dt>{c.client}</dt><dd>{c.clientUnknown} <Tooltip title={c.clientHint}><InfoCircleOutlined /></Tooltip></dd>
+          <dt>{c.client}</dt><dd>{c.clientUnknown}</dd>
           <dd className="service-fact-note service-fact-note-wide">{c.clientHint}</dd>
         </dl>
       </section>
@@ -247,8 +255,8 @@ export function ServersPage(props: Props) {
 
   return <>
     {props.canManageGroups && <div className="mcp-group-view-switch"><Segmented aria-label={`${gc.groups} / ${gc.instances}`} disabled={groupBusy} value={directoryView} onChange={value => setDirectoryView(String(value))} options={[{ value: "instances", label: gc.instances }, { value: "groups", label: gc.groups }]} /></div>}
-    <div ref={workspace} className="server-workspace" data-selected={directoryView === "instances" && Boolean(selected)}>
-    {directoryView === "groups" && props.canManageGroups ? <McpGroupsView locale={locale} t={t} canWrite={Boolean(props.canWriteGroups)} serverIds={new Set(servers.map(item => item.id))} onBusyChange={setGroupBusy} onSelectInstance={id => { chooseServer(id); setDirectoryView("instances"); replaceConsoleRouteHash(`#/servers/${encodeURIComponent(id)}`) }} /> : <>
+    <div ref={workspace} className="server-workspace" data-selected={directoryView === "instances" ? Boolean(selected) : groupSelected}>
+    {directoryView === "groups" && props.canManageGroups ? <McpGroupsView locale={locale} t={t} canWrite={Boolean(props.canWriteGroups)} serverIds={new Set(servers.map(item => item.id))} onBusyChange={setGroupBusy} onSelectionChange={setGroupSelected} onSelectInstance={id => { chooseServer(id); setDirectoryView("instances"); replaceConsoleRouteHash(`#/servers/${encodeURIComponent(id)}`) }} /> : <>
     <aside className="service-directory" aria-label={c.directory}>
       <div className="service-directory-header">
         <div className="service-directory-title service-directory-heading">
@@ -285,7 +293,7 @@ export function ServersPage(props: Props) {
 
     <section className="service-detail" aria-label={selected ? selected.id : c.selectService}>
       {server ? <>
-        <Button type="text" className="service-detail-back" icon={<ArrowLeftOutlined />} onClick={() => chooseServer(null)}>{c.back}</Button>
+        <Button type="text" className="service-detail-back" icon={<ArrowLeftOutlined />} onClick={() => { chooseServer(null); replaceConsoleRouteHash("#/servers") }}>{c.back}</Button>
         <PageHeader closeLabel={t("close")} variant="detail" title={server.name || server.id} description={server.id} titleExtra={<RuntimeBadge server={server} t={t} pill />} actions={<>
           <Button type="primary" icon={<ExportOutlined />} onClick={() => setTab("tools")}>{c.viewTools}</Button>
           {actions.map(action => <Button key={action} danger={action === "stop"} disabled={actionBusy || props.busy} onClick={() => void runAction(action)}>{actionName(action)}</Button>)}
@@ -293,15 +301,18 @@ export function ServersPage(props: Props) {
         <div className="service-detail-identity"><code>{remote ? originLabel(server, server.id, zh) : `${server.launch_type} / ${server.transport_type}`}</code></div>
         <Tabs className="service-detail-tabs" activeKey={tab} onChange={value => { if (value !== "configuration") setRequestedConfigId(null); setTab(value as MainTab) }} items={[
           { key: "overview", label: c.overview, children: overview },
-          { key: "tools", label: c.tools + " " + server.tool_count, children: remote && !props.canReadTools ? c.noToolsAccess : <SectionContent state={toolState} c={c} onRetry={refreshTools}>{() => <>
-            <div className="service-panel-toolbar"><Input value={toolQuery} onChange={event => setToolQuery(event.target.value)} placeholder={c.searchTools} aria-label={c.searchTools} prefix={<SearchOutlined />} allowClear /><Button icon={<ReloadOutlined />} onClick={refreshTools}>{c.refresh}</Button></div>
-            <Table className="service-table" columns={toolColumns} dataSource={filteredTools} size="small" tableLayout="fixed" pagination={{ defaultPageSize: 10, showSizeChanger: true, pageSizeOptions: [10, 25, 50], hideOnSinglePage: true }} scroll={{ x: 620 }} locale={{ emptyText: c.noTools }} />
-          </>}</SectionContent> },
+          { key: "tools", label: c.tools + " " + server.tool_count, children: remote && !props.canReadTools ? c.noToolsAccess : <>
+            {pendingReviewNotice}
+            <div className="service-panel-toolbar"><Input value={toolQuery} onChange={event => setToolQuery(event.target.value)} placeholder={c.searchTools} aria-label={c.searchTools} prefix={<SearchOutlined />} allowClear /><Button icon={<ReloadOutlined />} loading={toolState?.loading} disabled={toolState?.loading} onClick={refreshTools}>{c.refresh}</Button></div>
+            <SectionContent state={toolState} c={c} keepMountedOnRefresh onRetry={refreshTools}>{() => <>
+              <Table className="service-table" loading={toolState?.loading} columns={toolColumns} dataSource={filteredTools} size="small" tableLayout="fixed" pagination={{ defaultPageSize: 10, showSizeChanger: true, pageSizeOptions: [10, 25, 50], hideOnSinglePage: true }} scroll={{ x: 620 }} locale={{ emptyText: toolQuery.trim() && rows.length > 0 ? <div className="inline-empty"><span>{c.noMatches}</span><Button size="small" onClick={() => setToolQuery("")}>{t("clearSearch")}</Button></div> : c.noTools }} />
+            </>}</SectionContent>
+          </> },
           ...(remote ? [] : [{ key: "deployments", label: locale === "zh-CN" ? "版本与部署" : "Versions and deployments", children: <ServiceDeployments serverId={server.id} locale={locale} /> },
           { key: "logs", label: c.logs, children: <div className="service-panel-stack">
-            <div className="service-panel-toolbar"><Segmented aria-label={c.logs} value={logTab} onChange={value => setLogTab(value as LogTab)} options={[{ value: "logs", label: c.serviceLogs }, { value: "events", label: c.events }, { value: "recovery", label: c.recovery }]} /><Button icon={<ReloadOutlined />} onClick={() => void load(logTab, true)} aria-label={c.refresh} /></div>
-            <SectionContent state={states[logTab]} c={c} onRetry={() => void load(logTab, true)}>{data => <>
-              <Table className="service-table" columns={logColumns} dataSource={toLogs(logTab === "logs" ? data.logs || [] : logTab === "events" ? data.events || [] : data.restart_history || [])} pagination={{ pageSize: 10, showSizeChanger: false, hideOnSinglePage: true }} size="small" scroll={{ x: 680 }} tableLayout="fixed" locale={{ emptyText: c.noRecords }} />
+            <div className="service-panel-toolbar"><Segmented aria-label={c.logs} value={logTab} onChange={value => setLogTab(value as LogTab)} options={[{ value: "logs", label: c.serviceLogs }, { value: "events", label: c.events }, { value: "recovery", label: c.recovery }]} /><Button icon={<ReloadOutlined />} loading={states[logTab]?.loading} disabled={states[logTab]?.loading} onClick={() => void load(logTab, true)} aria-label={c.refresh} /></div>
+            <SectionContent state={states[logTab]} c={c} keepMountedOnRefresh onRetry={() => void load(logTab, true)}>{data => <>
+              <Table className="service-table" loading={states[logTab]?.loading} columns={logColumns} dataSource={toLogs(logTab === "logs" ? data.logs || [] : logTab === "events" ? data.events || [] : data.restart_history || [])} pagination={{ pageSize: 10, showSizeChanger: false, hideOnSinglePage: true }} size="small" scroll={{ x: 680 }} tableLayout="fixed" locale={{ emptyText: c.noRecords }} />
               <div className="service-panel-toolbar"><span className="service-fact-note">{c.logLimit}</span><Button type="link" onClick={() => props.onNavigate("logs")}>{c.openLogs}<ArrowRightOutlined /></Button></div>
             </>}</SectionContent>
           </div> },
@@ -375,9 +386,9 @@ function RuntimeBadge({ server, t, pill = false }: { server: McpServer; t: TFunc
   return pill ? <Tag className="service-title-state" color={status === "default" ? undefined : status}>{badge}</Tag> : badge
 }
 
-function SectionContent({ state, c, onRetry, children }: { state?: DetailState; c: ServerCopy; onRetry: () => void; children: (data: McpServerDetailSlice) => ReactNode }) {
+function SectionContent({ state, c, keepMountedOnRefresh = false, onRetry, children }: { state?: DetailState; c: ServerCopy; keepMountedOnRefresh?: boolean; onRetry: () => void; children: (data: McpServerDetailSlice) => ReactNode }) {
   if (state?.error) return <Alert type="error" showIcon title={c.loadFailed} description={state.error} action={<Button onClick={onRetry}>{c.retry}</Button>} />
-  if (!state?.data || state.loading) return <Skeleton active paragraph={{ rows: 4 }} />
+  if (!state?.data || (state.loading && !keepMountedOnRefresh)) return <Skeleton active paragraph={{ rows: 4 }} />
   return <>{children(state.data)}</>
 }
 

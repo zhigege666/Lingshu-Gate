@@ -1,10 +1,10 @@
-import { useEffect, useId, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { Alert, Button, Card, Select, Space, Tag, Typography } from "antd"
 import { networkApi, type NetworkProfile } from "@/api/network"
 import { releaseUpdatesApi, type ReleaseUpdateResult, type ReleaseUpdateSettings } from "@/api/release-updates"
 import type { TFunction } from "@/i18n"
 
-export function ReleaseUpdatesPanel({ t }: { t: TFunction }) {
+export function ReleaseUpdatesPanel({ t, profilesVersion = 0, refreshSignal = 0, onBusyChange }: { t: TFunction; profilesVersion?: number; refreshSignal?: number; onBusyChange?: (busy: boolean) => void }) {
   const zh = t("uploads") === "项目上传"
   const copy = (cn: string, en: string) => zh ? cn : en
   const field = useId()
@@ -14,6 +14,9 @@ export function ReleaseUpdatesPanel({ t }: { t: TFunction }) {
   const [result, setResult] = useState<ReleaseUpdateResult | null>(null)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const mounted = useRef(true)
+  const requestId = useRef(0)
+  const running = useRef(false)
   const pinned = settings?.proxy_profile
   const saved = pinned ? `${pinned.id}:${pinned.version}` : "direct"
   const options = profiles.filter(p => p.enabled && ["http", "https"].includes(p.scheme)).map(p => ({
@@ -25,32 +28,53 @@ export function ReleaseUpdatesPanel({ t }: { t: TFunction }) {
 
   async function loadSettings() {
     const [next, network] = await Promise.all([releaseUpdatesApi.settings(), networkApi.settings()])
-    setSettings(next)
-    setProfiles(network.profiles || [])
-    setSelected(next.proxy_profile ? `${next.proxy_profile.id}:${next.proxy_profile.version}` : "direct")
+    return { next, network }
   }
 
   async function check(reload = false) {
+    if (running.current && !reload) return
+    const id = ++requestId.current
+    running.current = true
     setBusy(true)
+    onBusyChange?.(true)
     setError(null)
-    setResult(null)
     try {
       if (reload || !settings) {
-        await loadSettings()
+        const { next, network } = await loadSettings()
+        if (!mounted.current || id !== requestId.current) return
+        setSettings(next)
+        setProfiles(network.profiles || [])
+        setSelected(next.proxy_profile ? `${next.proxy_profile.id}:${next.proxy_profile.version}` : "direct")
       } else if (selected !== saved) {
         const profile = profiles.find(p => `${p.id}:${p.version}` === selected)
         const next = await releaseUpdatesApi.save(settings.revision, profile?.id ?? null, profile?.version ?? null)
+        if (!mounted.current || id !== requestId.current) return
         setSettings({ ...settings, ...next })
       }
-      setResult(await releaseUpdatesApi.check())
+      const nextResult = await releaseUpdatesApi.check()
+      if (mounted.current && id === requestId.current) setResult(nextResult)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      if (mounted.current && id === requestId.current) setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setBusy(false)
+      if (id === requestId.current) {
+        running.current = false
+        if (mounted.current) { setBusy(false); onBusyChange?.(false) }
+      }
     }
   }
 
-  useEffect(() => { void check(true) }, [])
+  useEffect(() => {
+    mounted.current = true
+    void check(true)
+    return () => { mounted.current = false; requestId.current++ }
+  }, [])
+  useEffect(() => {
+    if (!profilesVersion) return
+    void networkApi.settings().then(network => {
+      if (mounted.current) setProfiles(network.profiles || [])
+    }).catch(() => undefined)
+  }, [profilesVersion])
+  useEffect(() => { if (refreshSignal) void check(true) }, [refreshSignal])
 
   return <Card title={copy("GitHub 版本检查", "GitHub release checks")} extra={settings && <Tag>v{settings.current_version}</Tag>}>
     <div className="flex min-w-0 flex-col gap-3" aria-busy={busy}>
@@ -63,7 +87,7 @@ export function ReleaseUpdatesPanel({ t }: { t: TFunction }) {
         </Button>
       </div>
       <details><summary>{copy("原生包自动更新", "Native automatic updates")}</summary>
-        <p>{copy("宿主机安装 GitHub CLI 后，使用以下命令启动 Gate。Windows 使用 .\\\\lingshu-gate.exe。", "Install GitHub CLI on the host, then use this command to start Gate. On Windows use .\\\\lingshu-gate.exe.")}</p>
+        <p>{copy("宿主机安装 GitHub CLI 后，使用以下命令启动 Gate。Windows 使用 .\\lingshu-gate.exe。", "Install GitHub CLI on the host, then use this command to start Gate. On Windows use .\\lingshu-gate.exe.")}</p>
         <Typography.Text code copyable>./lingshu-gate native-update update-start</Typography.Text>
       </details>
       {error && <Alert type="error" showIcon title={error}
@@ -75,7 +99,7 @@ export function ReleaseUpdatesPanel({ t }: { t: TFunction }) {
           {result.published_at && <time dateTime={result.published_at}>{result.published_at.slice(0, 10)}</time>}
         </Space>
         <Typography.Text type="secondary">{copy("本次检查", "Checked via")} · {result.proxy === "configured" ? copy("代理", "Proxy") : copy("直连", "Direct")}</Typography.Text>
-        {result.release_url && <a href={result.release_url} target="_blank" rel="noreferrer">{result.release_name || copy("查看发行版本", "View release")}</a>}
+        {result.release_url && <a className="text-primary underline underline-offset-4" href={result.release_url} target="_blank" rel="noreferrer">{result.release_name || copy("查看发行版本", "View release")}</a>}
         {result.release_notes && <details className="w-full min-w-0"><summary>{copy("发行说明", "Release notes")}</summary>
           <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-3 text-xs">{result.release_notes}</pre></details>}
       </div>}

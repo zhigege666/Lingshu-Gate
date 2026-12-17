@@ -8,7 +8,7 @@ import { InvocationContent } from "@/components/invocation-content"
 import { RemainingList, ListPagination, ListViewport, useListPage } from "@/components/list-pagination"
 import { usePageRefresh } from "@/components/page-refresh"
 import { QueryStatus, querySignature } from "@/components/query-status"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { ShieldCheck, ShieldX } from "lucide-react"
 import { api, type InvocationAudit, type InvocationAuditFilterOptions } from "@/api/client"
 import { JsonPanel } from "@/components/json-panel"
@@ -52,7 +52,7 @@ const copy = {
     allServers: "全部 MCP 服务",
     allTools: "全部工具",
     search: "在当前结果中搜索用户、MCP 服务、工具或关联 ID",
-    filterHint: "决策和结果单选即时筛选；用户、服务和工具条件需点击「应用筛选」。搜索只匹配当前结果，最多 300 条。",
+    filterHint: "全部筛选条件选定后立即生效；上方关键字搜索在当前结果中本地匹配，最多返回 300 条。",
     noData: "暂无调用审计",
     detail: "审计详情",
     payload: "参数摘要",
@@ -94,7 +94,7 @@ const copy = {
     allServers: "All MCP servers",
     allTools: "All tools",
     search: "Search current results by actor, server, tool, or correlation ID",
-    filterHint: "Decision and outcome apply immediately. Apply user, service and tool conditions separately; search covers up to 300 loaded records.",
+    filterHint: "All filters apply immediately on change. Search matches locally across up to 300 loaded records.",
     noData: "No invocation audits",
     detail: "Audit detail",
     payload: "Payload summary",
@@ -116,6 +116,9 @@ export function InvocationAuditPage({ locale, t, canReadPayload = false }: { loc
   const c = copy[locale]
   const zh = locale === "zh-CN"
   const [origin, setOrigin] = useState<OriginFilter>("all")
+  const fieldId = useId()
+  const mounted = useRef(true)
+  const requestGen = useRef(0)
   const [audits, setAudits] = useState<InvocationAudit[]>([])
   const [query, setQuery] = useState("")
   const [decision, setDecision] = useState("__all")
@@ -124,6 +127,8 @@ export function InvocationAuditPage({ locale, t, canReadPayload = false }: { loc
   const [serverId, setServerId] = useState("__all")
   const [toolId, setToolId] = useState("__all")
   const [applied, setApplied] = useState({ userId: "__all", serverId: "__all", toolId: "__all", decision: "__all", outcome: "__all" })
+  const failedSnapshot = useRef<typeof applied | null>(null)
+  const [resetVersion, setResetVersion] = useState(0)
   const [lastLoadedAt, setLastLoadedAt] = useState("")
   const [filterOptions, setFilterOptions] = useState<InvocationAuditFilterOptions>({ users: [], servers: [], tools: [] })
   const [selected, setSelected] = useState<InvocationAudit | null>(null)
@@ -146,12 +151,17 @@ export function InvocationAuditPage({ locale, t, canReadPayload = false }: { loc
     [filterOptions.tools, serverId],
   )
 
-  const paging = useListPage(visibleAudits, JSON.stringify([query, origin, applied]))
+  const paging = useListPage(visibleAudits, JSON.stringify([query, origin, applied, resetVersion]))
 
-  usePageRefresh(() => load(applied), busy)
-  useEffect(() => { void load(applied) }, [])
+  usePageRefresh(() => load(failedSnapshot.current || applied), busy)
+  useEffect(() => {
+    mounted.current = true
+    void load(applied)
+    return () => { mounted.current = false; requestGen.current += 1 }
+  }, [])
 
   async function load(snapshot = { userId, serverId, toolId, decision, outcome }) {
+    const gen = ++requestGen.current
     setBusy(true)
     setError(null)
     try {
@@ -163,14 +173,19 @@ export function InvocationAuditPage({ locale, t, canReadPayload = false }: { loc
         outcome: snapshot.outcome === "__all" ? undefined : snapshot.outcome,
         limit: 300,
       })
+      if (!mounted.current || gen !== requestGen.current) return
+      failedSnapshot.current = null
       setApplied(snapshot)
       setLastLoadedAt(new Date().toISOString())
       setAudits(result.audits)
       setFilterOptions(result.filter_options)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current && gen === requestGen.current) {
+        failedSnapshot.current = snapshot
+        setError(err instanceof Error ? err.message : String(err))
+      }
     } finally {
-      setBusy(false)
+      if (mounted.current && gen === requestGen.current) setBusy(false)
     }
   }
 
@@ -183,18 +198,40 @@ export function InvocationAuditPage({ locale, t, canReadPayload = false }: { loc
     toolId !== "__all" && `${c.toolId}: ${toolId}`,
   ].filter(Boolean)
 
+  function changeUser(value: string) {
+    setUserId(value)
+    void load({ ...applied, userId: value })
+  }
+
   function changeServer(value: string) {
+    const toolStillMatches = toolId === "__all" || filterOptions.tools.some((item) => item.tool_id === toolId && (value === "__all" || item.server_id === value))
+    const nextToolId = toolStillMatches ? toolId : "__all"
     setServerId(value)
-    if (toolId === "__all") return
-    const toolStillMatches = filterOptions.tools.some((item) => item.tool_id === toolId && (value === "__all" || item.server_id === value))
-    if (!toolStillMatches) setToolId("__all")
+    setToolId(nextToolId)
+    void load({ ...applied, serverId: value, toolId: nextToolId })
   }
 
   function changeTool(value: string) {
+    if (value === "__all") {
+      setToolId("__all")
+      void load({ ...applied, toolId: "__all" })
+      return
+    }
+    const separator = value.indexOf("\0")
+    if (separator >= 0) {
+      const nextServer = value.slice(0, separator)
+      const nextTool = value.slice(separator + 1)
+      setServerId(nextServer)
+      setToolId(nextTool)
+      void load({ ...applied, serverId: nextServer, toolId: nextTool })
+      return
+    }
+    const nextServer = serverId === "__all"
+      ? (filterOptions.tools.find((item) => item.tool_id === value)?.server_id || serverId)
+      : serverId
+    setServerId(nextServer)
     setToolId(value)
-    if (value === "__all" || serverId !== "__all") return
-    const selectedTool = filterOptions.tools.find((item) => item.tool_id === value)
-    if (selectedTool) setServerId(selectedTool.server_id)
+    void load({ ...applied, serverId: nextServer, toolId: value })
   }
 
   return (
@@ -211,26 +248,33 @@ export function InvocationAuditPage({ locale, t, canReadPayload = false }: { loc
           <FilterRadio label={c.outcome} value={outcome} disabled={busy} onChange={value => { setOutcome(value); void load({ ...applied, outcome: value }) }} options={[{ value: "__all", label: t("all") }, { value: "success", label: c.success }, { value: "error", label: c.error }, { value: "not_invoked", label: c.not_invoked }]} />
         </PageToolbar>}
         stats={[
-          { label: c.allow, value: allowCount, tone: "success" },
-          { label: c.deny, value: denyCount, tone: denyCount ? "danger" : "default" },
-          { label: c.error, value: errorCount, tone: errorCount ? "warning" : "default" },
+          { label: c.allow, value: lastLoadedAt ? allowCount : "—", tone: "success" },
+          { label: c.deny, value: lastLoadedAt ? denyCount : "—", tone: denyCount ? "danger" : "default" },
+          { label: c.error, value: lastLoadedAt ? errorCount : "—", tone: errorCount ? "warning" : "default" },
         ]}
-        actions={<><Button variant="outline" disabled={busy} onClick={() => { const defaults = { userId: "__all", serverId: "__all", toolId: "__all", decision: "__all", outcome: "__all" }; setQuery(""); setOrigin("all"); setUserId(defaults.userId); setServerId(defaults.serverId); setToolId(defaults.toolId); setDecision(defaults.decision); setOutcome(defaults.outcome); void load(defaults) }}>{t("resetConditions")}</Button><Button onClick={() => void load()} disabled={busy}>{t("applyFilters")}</Button></>}
+        actions={<><Button variant="outline" disabled={busy} onClick={() => { const defaults = { userId: "__all", serverId: "__all", toolId: "__all", decision: "__all", outcome: "__all" }; setQuery(""); setOrigin("all"); setUserId(defaults.userId); setServerId(defaults.serverId); setToolId(defaults.toolId); setDecision(defaults.decision); setOutcome(defaults.outcome); setResetVersion(value => value + 1); void load(defaults) }}>{t("resetConditions")}</Button><Button onClick={() => void load(failedSnapshot.current || applied)} disabled={busy}>{t("refresh")}</Button></>}
       />
-      <QueryStatus t={t} pendingChanges={querySignature({ userId, serverId, toolId, decision, outcome }) !== querySignature(applied)} lastLoadedAt={lastLoadedAt} summary={Object.entries(applied).filter(([, value]) => value !== "__all").map(([key, value]) => `${c[key as keyof typeof c] || key}: ${value}`).join(" · ") || `${t("all")} · ${t("limit")}: 300`} />
-      {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+      <QueryStatus t={t} pendingChanges={querySignature({ userId, serverId, toolId, decision, outcome }) !== querySignature(applied)} lastLoadedAt={lastLoadedAt} summary={Object.entries(applied).filter(([, value]) => value !== "__all").map(([key, value]) => {
+        const displayValue = key === "userId"
+          ? (filterOptions.users.find((user) => user.id === value)?.username || value)
+          : key === "decision" || key === "outcome"
+            ? (c[value as keyof typeof c] || value)
+            : value
+        return `${c[key as keyof typeof c] || key}: ${displayValue}`
+      }).join(" · ") || `${t("all")} · ${t("limit")}: 300`} />
+      {error && <Alert variant="destructive" role="alert"><AlertDescription className="flex flex-wrap items-center justify-between gap-2"><span>{error}</span><Button size="sm" variant="outline" disabled={busy} onClick={() => void load(failedSnapshot.current || applied)}>{t("retry")}</Button></AlertDescription></Alert>}
       <Card>
         <CardContent className="flex flex-col gap-3 p-3 md:p-4">
           <details className="rounded-md border bg-muted/20 px-3 py-2">
             <summary className="cursor-pointer text-xs font-medium text-muted-foreground">{t("advancedFilters")} ({advancedFilters.length}){advancedFilters.length > 0 && <span className="ml-2 break-words font-normal">{advancedFilters.join(" · ")}</span>}</summary>
             <div className="mt-3 grid gap-3 md:grid-cols-3">
-              <FilterField label={c.userId}><Select value={userId} onValueChange={setUserId}><SelectTrigger aria-label={c.userId}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__all">{c.allUsers}</SelectItem>{filterOptions.users.map((user) => <SelectItem key={user.id} value={user.id}>{user.username} · {user.id}</SelectItem>)}</SelectContent></Select></FilterField>
-              <FilterField label={c.serverId}><Select value={serverId} onValueChange={changeServer}><SelectTrigger aria-label={c.serverId}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__all">{c.allServers}</SelectItem>{filterOptions.servers.map((server) => <SelectItem key={server} value={server}>{serviceLabel(server, null, undefined, zh)}</SelectItem>)}</SelectContent></Select></FilterField>
-              <FilterField label={c.toolId}><Select value={toolId} onValueChange={changeTool}><SelectTrigger aria-label={c.toolId}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__all">{c.allTools}</SelectItem>{toolOptions.map((tool) => <SelectItem key={`${tool.server_id}:${tool.tool_id}`} value={tool.tool_id}>{tool.tool_id}{serverId === "__all" ? ` · ${tool.server_id}` : ""}</SelectItem>)}</SelectContent></Select></FilterField>
+              <FilterField htmlFor={`${fieldId}-user`} label={c.userId}><Select disabled={busy} value={userId} onValueChange={changeUser}><SelectTrigger id={`${fieldId}-user`} aria-label={c.userId}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__all">{c.allUsers}</SelectItem>{filterOptions.users.map((user) => <SelectItem key={user.id} value={user.id}>{user.username} · {user.id}</SelectItem>)}</SelectContent></Select></FilterField>
+              <FilterField htmlFor={`${fieldId}-server`} label={c.serverId}><Select disabled={busy} value={serverId} onValueChange={changeServer}><SelectTrigger id={`${fieldId}-server`} aria-label={c.serverId}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__all">{c.allServers}</SelectItem>{filterOptions.servers.map((server) => <SelectItem key={server} value={server}>{serviceLabel(server, null, undefined, zh)}</SelectItem>)}</SelectContent></Select></FilterField>
+              <FilterField htmlFor={`${fieldId}-tool`} label={c.toolId}><Select disabled={busy} value={toolId} onValueChange={changeTool}><SelectTrigger id={`${fieldId}-tool`} aria-label={c.toolId}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__all">{c.allTools}</SelectItem>{toolOptions.map((tool) => <SelectItem key={`${tool.server_id}:${tool.tool_id}`} value={serverId === "__all" ? `${tool.server_id}\0${tool.tool_id}` : tool.tool_id}>{tool.tool_id}{serverId === "__all" ? ` · ${tool.server_id}` : ""}</SelectItem>)}</SelectContent></Select></FilterField>
             </div>
           </details>
           <RemainingList className="rounded-lg border">
-            <ListViewport actions={false} viewport={paging.viewport} label={t("toolShowing")}>
+            <ListViewport actions={false} viewport={paging.viewport} label={c.title}>
             <Table>
               <TableHeader><TableRow><TableHead>{c.time}</TableHead><TableHead>{c.actor}</TableHead><TableHead>{c.resource}</TableHead><TableHead>{c.access}</TableHead><TableHead>{c.decision}</TableHead><TableHead>{c.outcome}</TableHead><TableHead className="whitespace-nowrap">{c.duration}</TableHead></TableRow></TableHeader>
               <TableBody>
@@ -283,8 +327,8 @@ export function InvocationAuditPage({ locale, t, canReadPayload = false }: { loc
   )
 }
 
-function FilterField({ label, children }: { label: string; children: React.ReactNode }) {
-  return <div className="gate-form-row"><Label className="gate-form-label">{label}</Label><div className="gate-form-control">{children}</div></div>
+function FilterField({ htmlFor, label, children }: { htmlFor: string; label: string; children: React.ReactNode }) {
+  return <div className="gate-form-row"><Label className="gate-form-label" htmlFor={htmlFor}>{label}</Label><div className="gate-form-control">{children}</div></div>
 }
 
 function Detail({ label, value }: { label: string; value?: string | null }) {

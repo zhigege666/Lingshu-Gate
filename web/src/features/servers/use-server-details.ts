@@ -43,7 +43,7 @@ export function useServerDetails(serverId: string | null, refreshKey: unknown, c
       cache.current = { ...cache.current, [section]: state }
       setStates(cache.current)
     }
-    publish({ loading: true })
+    publish({ ...cache.current[section], loading: true, error: undefined })
     try {
       // 分区只在用户打开时读取；概览的分类失败不能阻断独立的运行态摘要。
       const [detail, classifications] = await Promise.allSettled([

@@ -3,7 +3,6 @@ import { Alert, Button, Card, Empty, Input, Select, Switch, Table, Tag } from "a
 import { useAuth } from "@/components/auth-gate"
 import { EditorNavigationContext } from "@/components/editor-navigation-guard"
 import { useConfirm } from "@/components/confirm-dialog"
-import { usePageRefresh } from "@/components/page-refresh"
 import { FilterRadio } from "@/components/filter-radio"
 import { FieldLabel } from "@/components/field-help"
 import { FormDialog } from "@/components/form-dialog"
@@ -15,7 +14,7 @@ import "./network-settings.css"
 type ProfileDraft = { id?: string; name: string; endpoint: string; credential_ref: string; enabled: boolean; expected_version: number }
 const blank: ProfileDraft = { name: "", endpoint: "", credential_ref: "", enabled: true, expected_version: 0 }
 
-export function NetworkSettingsPanel({ t, onSaved, onState }: { t: TFunction; onSaved?: () => void; onState?: (state: { dirty: boolean; pending: boolean }) => void }) {
+export function NetworkSettingsPanel({ t, onSaved, onState, onBusyChange, refreshSignal = 0 }: { t: TFunction; onSaved?: () => void; onState?: (state: { dirty: boolean; pending: boolean }) => void; onBusyChange?: (busy: boolean) => void; refreshSignal?: number }) {
   const fieldId = useId()
   const { user } = useAuth()
   const zh = t("uploads") === "项目上传"
@@ -25,6 +24,7 @@ export function NetworkSettingsPanel({ t, onSaved, onState }: { t: TFunction; on
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [hostPolicyError, setHostPolicyError] = useState<string | null>(null)
   const [result, setResult] = useState<string | null>(null)
   const [draft, setDraft] = useState<ProfileDraft | null>(null)
   const [draftError, setDraftError] = useState<string | null>(null)
@@ -42,11 +42,17 @@ export function NetworkSettingsPanel({ t, onSaved, onState }: { t: TFunction; on
   const referencesTrigger = useRef<HTMLElement | null>(null)
   const executorTrigger = useRef<HTMLElement | null>(null)
   const registerExit = useContext(EditorNavigationContext)
-  const dirty = Boolean(draft && JSON.stringify(draft) !== baseline.current) || Boolean(defaults && settings && (JSON.stringify(defaults) !== JSON.stringify(settings.defaults) || hostPolicy !== JSON.stringify(settings.defaults.git_hosts, null, 2)))
+  const defaultsDirty = Boolean(defaults && settings && (JSON.stringify(defaults) !== JSON.stringify(settings.defaults) || hostPolicy !== JSON.stringify(settings.defaults.git_hosts, null, 2)))
+  const dirty = Boolean(draft && JSON.stringify(draft) !== baseline.current) || defaultsDirty
+  const defaultsDirtyRef = useRef(defaultsDirty)
+  const hasDefaultsRef = useRef(Boolean(defaults))
+  defaultsDirtyRef.current = defaultsDirty
+  hasDefaultsRef.current = Boolean(defaults)
   useEffect(() => registerExit?.({ dirty, pending: busy }), [registerExit, dirty, busy])
   useEffect(() => { onState?.({ dirty, pending: busy }) }, [onState, dirty, busy])
+  useEffect(() => { onBusyChange?.(loading || busy) }, [onBusyChange, loading, busy])
   useEffect(() => { mounted.current = true; void load(); return () => { mounted.current = false; requestId.current += 1 } }, [])
-  usePageRefresh(() => load(true), loading || busy)
+  useEffect(() => { if (refreshSignal) void load(true) }, [refreshSignal])
   const canTest = networkPermission(user, "network.use") && networkPermission(user, "operations.manage") && networkPermission(user, "tools.invoke")
 
   async function load(preserve = false) {
@@ -55,11 +61,12 @@ export function NetworkSettingsPanel({ t, onSaved, onState }: { t: TFunction; on
     try {
       const data = await networkApi.settings()
       if (id !== requestId.current || !mounted.current) return
-      // Refresh must never erase a pending default/editor draft.
-      setSettings(previous => preserve && defaults && previous ? { ...data, defaults: previous.defaults, revision: previous.revision } : data)
-      if (!preserve) { setDefaults(data.defaults); setHostPolicy(JSON.stringify(data.defaults.git_hosts, null, 2)) }
+      // Preserve unsaved default edits only when the user actually modified them.
+      const shouldPreserve = preserve && hasDefaultsRef.current && defaultsDirtyRef.current
+      setSettings(previous => shouldPreserve && previous ? { ...data, defaults: previous.defaults, revision: previous.revision } : data)
+      if (!shouldPreserve) { setDefaults(data.defaults); setHostPolicy(JSON.stringify(data.defaults.git_hosts, null, 2)); setHostPolicyError(null) }
       setError(null)
-    } catch (err) { if (mounted.current) setError(String(err)) }
+    } catch (err) { if (mounted.current && id === requestId.current) setError(String(err)) }
     finally { if (mounted.current && id === requestId.current) setLoading(false) }
   }
 
@@ -112,6 +119,7 @@ export function NetworkSettingsPanel({ t, onSaved, onState }: { t: TFunction; on
       <div className="network-settings-grid">
         <Card title={copy("代理配置", "Proxy profiles")} extra={<Button type="primary" data-network-new-profile disabled={busy} onClick={() => edit()}>{copy("新增配置", "New profile")}</Button>}>
           <div className="gate-form-row mb-3"><span className="gate-form-label">{copy("受控测试目标", "Test target")}</span><div className="gate-form-control"><FilterRadio id="network-test-target" label={copy("受控测试目标", "Controlled test target")} hideLabel value={target} disabled={busy} onChange={value => setTarget(value as typeof target)} options={[{ value: "github", label: "GitHub" }, { value: "npm", label: "npm registry" }, { value: "python", label: "Python index" }]} /></div></div>
+          {!canTest && <p className="mb-2 text-xs text-muted-foreground">{copy("需同时具备 network.use、operations.manage 与 tools.invoke 权限才可执行网络测试。", "Network testing requires network.use, operations.manage, and tools.invoke permissions.")}</p>}
           <Table<NetworkProfile> rowKey="id" size="small" loading={loading} scroll={{ x: 720, y: 360 }} pagination={false} dataSource={profiles} locale={{ emptyText: <Empty description={copy("直连不需要代理配置", "Direct access needs no proxy profile")} image={Empty.PRESENTED_IMAGE_SIMPLE} /> }} columns={[
             { title: copy("名称", "Name"), dataIndex: "name", ellipsis: true },
             { title: copy("版本 / 协议", "Version / scheme"), render: (_, row) => `v${row.version} · ${row.scheme}` },
@@ -127,13 +135,29 @@ export function NetworkSettingsPanel({ t, onSaved, onState }: { t: TFunction; on
         </Card>
         <Card title={copy("默认网络与依赖源", "Default network and dependency sources")}>
           <div className="network-settings-fields">
-            {(["git", "install"] as const).map(phase => <label className="network-settings-field gate-form-row network-settings-full" key={phase} htmlFor={`${fieldId}-${phase}-default`}><FieldLabel className="gate-form-label" label={phase === "git" ? copy("Git 拉取默认", "Git default") : copy("依赖安装默认", "Install default")} zh={zh} helpId={`${fieldId}-${phase}-default-help`} help={copy("项目继承在计划时固定；失败不会静默直连，网络配置不传入运行时 MCP。", "Inheritance is pinned at planning. Failures never fall back to direct; settings are not passed to runtime MCP.")} /><span className="gate-form-control"><Select id={`${fieldId}-${phase}-default`} getPopupContainer={(trigger: HTMLElement) => trigger.closest<HTMLElement>('[role="dialog"]') || trigger.parentElement!} aria-label={phase === "git" ? copy("Git 拉取默认", "Git acquisition default") : copy("依赖安装默认", "Dependency installation default")} aria-describedby={`${fieldId}-${phase}-default-help`} disabled={busy} value={selectionKey(defaults[phase])} options={selectionOptions(profiles, zh, false)} onChange={key => setDefaults({ ...defaults, [phase]: selectionFromKey(key) })} /></span></label>)}
+            {(["git", "install"] as const).map(phase => {
+              const opts = selectionOptions(profiles, zh, false)
+              const currentKey = selectionKey(defaults[phase])
+              const selectOptions = opts.some(option => option.value === currentKey) ? opts : [...opts, { value: currentKey, label: `${currentKey}${zh ? "（历史版本）" : " (previous version)"}`, disabled: true }]
+              return <label className="network-settings-field gate-form-row network-settings-full" key={phase} htmlFor={`${fieldId}-${phase}-default`}><FieldLabel className="gate-form-label" label={phase === "git" ? copy("Git 拉取默认", "Git default") : copy("依赖安装默认", "Install default")} zh={zh} helpId={`${fieldId}-${phase}-default-help`} help={copy("项目继承在计划时固定；失败不会静默直连，网络配置不传入运行时 MCP。", "Inheritance is pinned at planning. Failures never fall back to direct; settings are not passed to runtime MCP.")} /><span className="gate-form-control"><Select id={`${fieldId}-${phase}-default`} getPopupContainer={(trigger: HTMLElement) => trigger.closest<HTMLElement>('[role="dialog"]') || trigger.parentElement!} aria-label={phase === "git" ? copy("Git 拉取默认", "Git acquisition default") : copy("依赖安装默认", "Dependency installation default")} aria-describedby={`${fieldId}-${phase}-default-help`} disabled={busy} value={currentKey} options={selectOptions} onChange={key => setDefaults({ ...defaults, [phase]: selectionFromKey(key) })} /></span></label>
+            })}
             {(["npm", "python"] as const).map(phase => <div key={phase} className="network-settings-field network-settings-full">
               <label className="network-settings-field gate-form-row"><span className="gate-form-label">{phase === "npm" ? "npm registry" : "Python index"}</span><span className="gate-form-control"><Input disabled={busy} value={phase === "npm" ? defaults.npm_registry : defaults.python_index} onChange={event => setDefaults({ ...defaults, [phase === "npm" ? "npm_registry" : "python_index"]: event.target.value })} /></span></label>
               <label className="network-settings-field gate-form-row"><span className="gate-form-label">{copy("凭据引用 ID", "Credential ID")}</span><span className="gate-form-control"><Input autoComplete="off" placeholder={copy("可选", "Optional")} disabled={busy} value={defaults[`${phase}_credential_ref`] || ""} onChange={event => setDefaults({ ...defaults, [`${phase}_credential_ref`]: event.target.value || null })} /></span></label>
             </div>)}
-            <details className="network-settings-full"><summary aria-label={copy("管理员 Git 主机策略", "Administrator Git host policy")}><FieldLabel label={copy("管理员 Git 主机策略", "Administrator Git host policy")} zh={zh} helpId={`${fieldId}-host-policy-help`} help={copy("精确主机/端口；内网须指定 private_cidrs，仍拒绝环回和元数据地址。", "Exact hosts/ports; internal Git requires private_cidrs. Loopback and metadata remain denied.")} /></summary><Input.TextArea rows={4} aria-label={copy("Git 主机策略 JSON", "Git host policy JSON")} aria-describedby={`${fieldId}-host-policy-help`} disabled={busy} value={hostPolicy} onChange={event => setHostPolicy(event.target.value)} /></details>
-            <Button className="network-settings-full" type="primary" disabled={busy || (JSON.stringify(defaults) === JSON.stringify(settings.defaults) && hostPolicy === JSON.stringify(settings.defaults.git_hosts, null, 2))} loading={busy} onClick={() => void run(async () => { const git_hosts: unknown = JSON.parse(hostPolicy); if (!Array.isArray(git_hosts)) throw new Error(copy("策略必须是 JSON 数组", "Policy must be a JSON array")); const saved = await networkApi.saveDefaults({ ...defaults, git_hosts }, settings.revision); setSettings({ ...saved, profiles }); setDefaults(saved.defaults); setHostPolicy(JSON.stringify(saved.defaults.git_hosts, null, 2)); setResult(copy("默认配置已保存", "Defaults saved")); onSaved?.() })}>{copy("保存默认配置", "Save defaults")}</Button>
+            <details className="network-settings-full" open={Boolean(hostPolicyError)}><summary aria-label={copy("管理员 Git 主机策略", "Administrator Git host policy")}><FieldLabel label={copy("管理员 Git 主机策略", "Administrator Git host policy")} zh={zh} helpId={`${fieldId}-host-policy-help`} help={copy("精确主机/端口；内网须指定 private_cidrs，仍拒绝环回和元数据地址。", "Exact hosts/ports; internal Git requires private_cidrs. Loopback and metadata remain denied.")} /></summary><Input.TextArea rows={4} aria-label={copy("Git 主机策略 JSON", "Git host policy JSON")} aria-describedby={`${fieldId}-host-policy-help`} disabled={busy} status={hostPolicyError ? "error" : undefined} value={hostPolicy} onChange={event => { setHostPolicy(event.target.value); setHostPolicyError(null) }} />{hostPolicyError && <p role="alert" className="mt-1 text-xs text-destructive">{hostPolicyError}</p>}</details>
+            <Button className="network-settings-full" type="primary" disabled={busy || !defaultsDirty} loading={busy} onClick={() => {
+              let git_hosts: unknown
+              try {
+                git_hosts = JSON.parse(hostPolicy)
+                if (!Array.isArray(git_hosts)) throw new Error(copy("策略必须是 JSON 数组", "Policy must be a JSON array"))
+              } catch (err) {
+                setHostPolicyError(err instanceof Error ? err.message : String(err))
+                return
+              }
+              setHostPolicyError(null)
+              void run(async () => { const saved = await networkApi.saveDefaults({ ...defaults, git_hosts }, settings.revision); setSettings({ ...saved, profiles }); setDefaults(saved.defaults); setHostPolicy(JSON.stringify(saved.defaults.git_hosts, null, 2)); setResult(copy("默认配置已保存", "Defaults saved")); onSaved?.() })
+            }}>{copy("保存默认配置", "Save defaults")}</Button>
           </div>
         </Card>
       </div>
@@ -144,13 +168,13 @@ export function NetworkSettingsPanel({ t, onSaved, onState }: { t: TFunction; on
           .find(element => element?.isConnected && !element.matches(':disabled') && element.getAttribute('aria-disabled') !== 'true')
         if (target) { event.preventDefault(); target.focus() }
       }}
-      footer={<><Button disabled={busy} onClick={() => void closeDraft()}>{t("cancel")}</Button><Button type="primary" loading={busy} disabled={!draft?.name.trim() || (!draft?.id && !draft?.endpoint)} onClick={() => void saveProfile()}>{t("save")}</Button></>}>
-      {draft && <div className="flex flex-col gap-4">
-        <label className="network-settings-field gate-form-row"><span className="gate-form-label">{copy("配置名称", "Profile name")}</span><span className="gate-form-control"><Input disabled={busy} value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} /></span></label>
-        <label className="network-settings-field gate-form-row" htmlFor={`${fieldId}-endpoint`}><FieldLabel className="gate-form-label" label={copy("代理地址", "Proxy URL")} zh={zh} helpId={`${fieldId}-endpoint-help`} help={copy("代理地址仅写入，保存后始终脱敏，不返回完整地址；编辑时留空保留原地址。地址不能包含用户名/密码。HTTP(S)/SOCKS5 支持按阶段由执行器验证；HTTP 代理不提供 Git SSH。", "The proxy endpoint is write only and remains masked after saving; its full value is not returned. Leave it blank when editing to retain the endpoint. URLs cannot contain userinfo. The executor validates HTTP(S)/SOCKS5 support per phase; HTTP proxies do not provide Git SSH.")} /><span className="gate-form-control"><Input.Password id={`${fieldId}-endpoint`} aria-label={copy("代理地址", "Proxy endpoint")} aria-describedby={`${fieldId}-endpoint-help`} autoComplete="new-password" disabled={busy} value={draft.endpoint} placeholder={draft.id ? copy("留空保留原地址", "Leave blank to retain endpoint") : "http://proxy.example.invalid:8080"} onChange={event => setDraft({ ...draft, endpoint: event.target.value })} /></span></label>
+      footer={<><Button disabled={busy} onClick={() => void closeDraft()}>{t("cancel")}</Button><Button type="primary" htmlType="submit" form={`${fieldId}-profile-form`} loading={busy} disabled={!draft?.name.trim() || (!draft?.id && !draft?.endpoint)}>{t("save")}</Button></>}>
+      {draft && <form id={`${fieldId}-profile-form`} className="flex flex-col gap-4" onSubmit={event => { event.preventDefault(); if (!busy && draft.name.trim() && (draft.id || draft.endpoint)) void saveProfile() }}>
+        <label className="network-settings-field gate-form-row"><span className="gate-form-label">{copy("配置名称", "Profile name")} *</span><span className="gate-form-control"><Input disabled={busy} value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} /></span></label>
+        <label className="network-settings-field gate-form-row" htmlFor={`${fieldId}-endpoint`}><FieldLabel className="gate-form-label" label={`${copy("代理地址", "Proxy URL")}${draft.id ? "" : " *"}`} zh={zh} helpId={`${fieldId}-endpoint-help`} help={copy("代理地址仅写入，保存后始终脱敏，不返回完整地址；编辑时留空保留原地址。地址不能包含用户名/密码。HTTP(S)/SOCKS5 支持按阶段由执行器验证；HTTP 代理不提供 Git SSH。", "The proxy endpoint is write only and remains masked after saving; its full value is not returned. Leave it blank when editing to retain the endpoint. URLs cannot contain userinfo. The executor validates HTTP(S)/SOCKS5 support per phase; HTTP proxies do not provide Git SSH.")} /><span className="gate-form-control"><Input.Password id={`${fieldId}-endpoint`} aria-label={copy("代理地址", "Proxy endpoint")} aria-describedby={`${fieldId}-endpoint-help`} autoComplete="new-password" disabled={busy} value={draft.endpoint} placeholder={draft.id ? copy("留空保留原地址", "Leave blank to retain endpoint") : "http://proxy.example.invalid:8080"} onChange={event => setDraft({ ...draft, endpoint: event.target.value })} /></span></label>
         <label className="network-settings-field gate-form-row" htmlFor={`${fieldId}-credential`}><FieldLabel className="gate-form-label" label={copy("认证凭据 ID", "Credential ID")} zh={zh} helpId={`${fieldId}-credential-help`} help={copy("凭据仅引用共享加密存储；保存后生成新版本。", "Credentials reference shared encrypted storage; saving creates a new version.")} /><span className="gate-form-control"><Input id={`${fieldId}-credential`} aria-label={copy("认证凭据 ID", "Credential ID")} aria-describedby={`${fieldId}-credential-help`} autoComplete="off" placeholder={copy("可选", "Optional")} disabled={busy} value={draft.credential_ref} onChange={event => setDraft({ ...draft, credential_ref: event.target.value })} /></span></label>
         <div className="gate-form-row"><span className="gate-form-label">{copy("启用", "Enabled")}</span><div className="gate-form-control"><Switch aria-label={copy("启用", "Enabled")} disabled={busy} checked={draft.enabled} onChange={enabled => setDraft({ ...draft, enabled })} /></div></div>
-      </div>}
+      </form>}
     </FormDialog>
     <FormDialog open={references !== null} title={copy("配置引用", "Configuration references")} className="max-w-3xl" closeLabel={t("close")} onClose={() => setReferences(null)} footer={null} onCloseAutoFocus={event => { if (referencesTrigger.current?.isConnected) { event.preventDefault(); referencesTrigger.current.focus() } }}>
       <Table size="small" rowKey={row => `${row.resource_type}:${row.resource_id}:${row.version}`} dataSource={references || []} pagination={{ pageSize: 5 }} columns={[{ title: copy("版本", "Version"), dataIndex: "version" }, { title: copy("类型", "Type"), dataIndex: "resource_type" }, { title: "ID", dataIndex: "resource_id", ellipsis: true }]} />

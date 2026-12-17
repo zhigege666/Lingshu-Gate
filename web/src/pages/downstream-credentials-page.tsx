@@ -5,7 +5,7 @@ import { RemainingList, ListPagination, ListViewport, useListPage } from "@/comp
 import "./downstream-credentials-page.css"
 import { usePageRefresh } from "@/components/page-refresh"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { KeyRound, ShieldAlert } from "lucide-react"
+import { KeyRound, ShieldAlert, ShieldCheck } from "lucide-react"
 import { api, type UserDownstreamCredential } from "@/api/client"
 import { FormDialog } from "@/components/form-dialog"
 import { useDraftCloseGuard } from "@/components/use-draft-close-guard"
@@ -108,7 +108,7 @@ function PersonalServiceCredentialsPage({ locale, t }: { locale: Locale; t: TFun
   const [credentials, setCredentials] = useState<UserDownstreamCredential[]>([])
   const [selected, setSelected] = useState<UserDownstreamCredential | null>(null)
   const [value, setValue] = useState("")
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
@@ -129,8 +129,11 @@ function PersonalServiceCredentialsPage({ locale, t }: { locale: Locale; t: TFun
   const paging = useListPage(filteredRecords, JSON.stringify([query,serverFilter,statusFilter,requiredFilter]))
   const emptyState = downstreamEmptyState(credentials.length, busy, Boolean(error))
 
-  usePageRefresh(load, busy)
+  usePageRefresh(load, busy || selected !== null)
   useEffect(() => { void load() }, [])
+  useEffect(() => {
+    if (!busy && !error && serverFilter && !credentials.some(item => item.server_id === serverFilter)) setServerFilter("")
+  }, [busy, error, serverFilter, credentials])
 
   async function load() {
     setBusy(true)
@@ -217,7 +220,7 @@ function PersonalServiceCredentialsPage({ locale, t }: { locale: Locale; t: TFun
       <Card>
         <CardContent className="p-0">
           <RemainingList className="">
-            <ListViewport viewport={paging.viewport} label={t("toolShowing")}>
+            <ListViewport viewport={paging.viewport} label={c.title}>
             <Table className="downstream-credentials-table">
               <TableHeader>
                 <TableRow>
@@ -264,8 +267,8 @@ function PersonalServiceCredentialsPage({ locale, t }: { locale: Locale; t: TFun
             <dt className="text-muted-foreground">{c.injection}</dt><dd className="break-words">{selected?.injection.name} Header</dd>
             <dt className="text-muted-foreground">{c.accessMode}</dt><dd>{selected?.transport_type === "streamable_http" ? "HTTP" : selected?.transport_type}</dd>
           </dl>
-          <div className="authorization-field"><Label htmlFor="downstream-credential-value" help={c.panelDescription} helpLabel={c.value} helpId="downstream-credential-hint" zh={locale === "zh-CN"}>{c.value}</Label><div className="authorization-field-control"><Input id="downstream-credential-value" type="password" autoComplete="new-password" value={value} onChange={event => setValue(event.target.value)} placeholder={c.valuePlaceholder} disabled={busy || !secureTransport} aria-describedby="downstream-credential-hint" /></div></div>
-          <div className="flex flex-wrap items-center gap-2 text-sm"><span className="text-muted-foreground">{c.security}</span><Badge variant={secureTransport ? "success" : "warning"}><ShieldAlert className="mr-1 size-3" />{secureTransport ? (window.location.protocol === "https:" ? c.httpsSecure : c.localSecure) : c.httpsRequired}</Badge></div>
+          <div className="gate-form-row"><Label className="gate-form-label" htmlFor="downstream-credential-value" help={c.panelDescription} helpLabel={c.value} helpId="downstream-credential-hint" zh={locale === "zh-CN"}>{c.value}</Label><div className="gate-form-control"><Input id="downstream-credential-value" type="password" autoComplete="new-password" value={value} onChange={event => setValue(event.target.value)} placeholder={c.valuePlaceholder} disabled={busy || !secureTransport} aria-describedby="downstream-credential-hint" /></div></div>
+          <div className="flex flex-wrap items-center gap-2 text-sm"><span className="text-muted-foreground">{c.security}</span><Badge variant={secureTransport ? "success" : "warning"}>{secureTransport ? <ShieldCheck className="mr-1 size-3" /> : <ShieldAlert className="mr-1 size-3" />}{secureTransport ? (window.location.protocol === "https:" ? c.httpsSecure : c.localSecure) : c.httpsRequired}</Badge></div>
           {!secureTransport && <Alert><AlertDescription>{c.insecure}</AlertDescription></Alert>}
         </form>
       </FormDialog>

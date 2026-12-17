@@ -14,6 +14,7 @@ export function ExternalUserSelector({ value, onChange, disabled, zh }: {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [retry, setRetry] = useState(0)
+  const [dropdownOpen, setDropdownOpen] = useState(false)
   const generation = useRef(0)
   useEffect(() => {
     const version = ++generation.current
@@ -33,6 +34,8 @@ export function ExternalUserSelector({ value, onChange, disabled, zh }: {
   return <div className="flex flex-col gap-2">
     <label id={labelId}>{zh ? "Gate 用户" : "Gate user"}</label>
     <Select aria-labelledby={labelId} aria-label={zh ? "Gate 用户" : "Gate user"} value={value?.id} disabled={disabled}
+      open={dropdownOpen} onOpenChange={setDropdownOpen}
+      onKeyDown={event => { if (event.key === "Escape" && dropdownOpen) { event.stopPropagation(); setDropdownOpen(false) } }}
       getPopupContainer={(trigger: HTMLElement) => trigger.closest<HTMLElement>('[role="dialog"]') || trigger.parentElement!}
       showSearch filterOption={false} searchValue={query} onSearch={next => { setQuery(next); setOffset(0) }}
       allowClear loading={loading} options={options} virtual listHeight={224}

@@ -25,6 +25,9 @@
 .tool-review-table td:last-child { z-index: 1; }
 .tool-review-table th:last-child { z-index: 3; }
 .tool-review-table td:last-child button { white-space: nowrap; }
+.tool-review-table tbody tr[data-state="selected"] > td:last-child { background: hsl(var(--muted)); }
+.tool-review-table tbody tr:hover > td:last-child { background: color-mix(in hsl, hsl(var(--muted)) 50%, hsl(var(--card))); }
+@media (hover: hover) { .tool-review-table tbody tr:focus-within > td:last-child { background: hsl(var(--accent)); } }
 /* Desktop keeps the reviewed state next to its action. On phones the status
    remains reachable through the table's own horizontal scroll, leaving room
    for identities instead of freezing most of the viewport. */
@@ -35,4 +38,7 @@
   }
   .tool-review-table td:nth-child(7) { z-index: 1; }
   .tool-review-table th:nth-child(7) { z-index: 3; }
+  .tool-review-table tbody tr[data-state="selected"] > td:nth-child(7) { background: hsl(var(--muted)); }
+  .tool-review-table tbody tr:hover > td:nth-child(7) { background: color-mix(in hsl, hsl(var(--muted)) 50%, hsl(var(--card))); }
+  @media (hover: hover) { .tool-review-table tbody tr:focus-within > td:nth-child(7) { background: hsl(var(--accent)); } }
 }

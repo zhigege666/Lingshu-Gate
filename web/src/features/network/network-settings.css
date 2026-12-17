@@ -21,3 +21,6 @@
 .gate-network-dialog { width: min(1200px, calc(100vw - var(--dialog-edge) * 2)); }
 .gate-network-profile-dialog { width: min(768px, calc(100vw - var(--dialog-edge) * 2)); }
 .git-source-review { padding: var(--panel-padding-compact); border-radius: var(--radius-panel); background: hsl(var(--muted) / .45); }
+@media (max-width: 640px) {
+  .network-settings-field.gate-form-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+}

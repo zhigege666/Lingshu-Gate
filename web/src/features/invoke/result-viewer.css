@@ -7,7 +7,7 @@
 .result-content-scroll { max-height: 480px; overflow: auto; padding: var(--space-3); border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--card)); }
 .invoke-result-body .result-content-scroll pre { padding: 0; border: 0; max-height: none; overflow: visible; }
 .result-content-scroll mark { background: hsl(var(--primary) / .15); color: inherit; }
-.result-content-scroll mark[data-active=true] { background: #ffe58f; color: #262626; outline: 2px solid #ad6800; }
+.result-content-scroll mark[data-active=true] { background: hsl(var(--warning)); color: hsl(var(--warning-foreground)); outline: 2px solid hsl(var(--warning)); border-radius: 2px; }
 .result-tree-node, .result-tree-leaf { font: 13px/1.8 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
 .result-tree-node > button { text-align: left; min-height: 30px; border-radius: 4px; }
 .result-tree-node > button:focus-visible { outline: 2px solid hsl(var(--ring)); }

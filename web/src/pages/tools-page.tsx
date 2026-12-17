@@ -65,13 +65,18 @@ export function ToolsPage({ tools, servers, loading, error, t, onInvoke, onRefre
   latestView.current = { query, origin, service, access, page, pageSize, scrollTop: viewState.scrollTop, selectedId, displayMode }
   const notifyView = useRef(onViewStateChange)
   notifyView.current = onViewStateChange
+  const restoredScroll = useRef(false)
   useEffect(() => {
-    if (listViewport.current) listViewport.current.scrollTop = viewState.scrollTop
     const saveScroll = () => { if (window.location.hash === "#/tools") notifyView.current?.({ ...latestView.current, scrollTop: listViewport.current?.scrollTop ?? 0 }) }
     const node = listViewport.current
     node?.addEventListener("scroll", saveScroll, { passive: true })
     return () => node?.removeEventListener("scroll", saveScroll)
   }, [])
+  useEffect(() => {
+    if (restoredScroll.current || loading || error || !listViewport.current) return
+    listViewport.current.scrollTop = viewState.scrollTop
+    restoredScroll.current = true
+  }, [loading, error, viewState.scrollTop])
   const firstView = useRef(true)
   useEffect(() => {
     if (firstView.current) { firstView.current = false; return }
@@ -129,11 +134,17 @@ export function ToolsPage({ tools, servers, loading, error, t, onInvoke, onRefre
           value={service} onChange={value => { setService(value); setPage(1) }}
           showSearch={{ optionFilterProp: "label" }}
           popupMatchSelectWidth={false}
-          options={[
-            { value: ALL_TOOL_SERVICES, label: t("allToolServices") },
-            ...(origin === "remote" ? [] : [{ value: BUILTIN_TOOL_SERVICE, label: t("builtinTools") }]),
-            ...services.filter(item => matchesOrigin(origin, item, item.id)).map(item => ({ value: item.value, label: `${catalogServiceLabel(item.id)} (${item.count})` })),
-          ]}
+          options={(() => {
+            const base = [
+              { value: ALL_TOOL_SERVICES, label: t("allToolServices") },
+              ...(origin === "remote" ? [] : [{ value: BUILTIN_TOOL_SERVICE, label: t("builtinTools") }]),
+              ...services.filter(item => matchesOrigin(origin, item, item.id)).map(item => ({ value: item.value, label: `${catalogServiceLabel(item.id)} (${item.count})` })),
+            ]
+            if (!loading && service !== ALL_TOOL_SERVICES && service !== BUILTIN_TOOL_SERVICE && !base.some(option => option.value === service)) {
+              base.push({ value: service, label: `${service.replace(/^server:/, "")} (${t("unavailable")})` })
+            }
+            return base
+          })()}
           notFoundContent={t("noData")}
         />
         <FilterRadio
@@ -149,10 +160,10 @@ export function ToolsPage({ tools, servers, loading, error, t, onInvoke, onRefre
       </PageToolbar>}
     />
 
-    <div className="tool-catalog-summary" role="status">
-      <span><strong>{t("toolRegistry")}</strong><Badge variant="secondary">{loading ? "…" : filteredTools.length}</Badge></span>
+    <div className="tool-catalog-summary">
+      <span role="status"><strong>{t("toolRegistry")}</strong><Badge variant="secondary">{loading ? "…" : filteredTools.length}</Badge></span>
       <div className="tool-catalog-summary-right">
-        <span>{loading ? t("toolCatalogLoading") : `${t("total")} ${tools.length} ${t("tools")}`}</span>
+        <span role="status">{loading ? t("toolCatalogLoading") : `${t("total")} ${tools.length} ${t("tools")}`}</span>
         <div className="tool-catalog-view-toggle" role="group" aria-label={locale === "zh-CN" ? "视图切换" : "View mode"}>
           <button type="button" aria-pressed={displayMode === "cards"} onClick={() => changeDisplayMode("cards")}>
             <LayoutGrid className="size-3.5" aria-hidden="true" />{locale === "zh-CN" ? "卡片" : "Cards"}
@@ -191,7 +202,7 @@ export function ToolsPage({ tools, servers, loading, error, t, onInvoke, onRefre
                 <div className="font-medium">{tool.name || tool.id}</div>
                 {tool.name && tool.name !== tool.id && <code className="text-xs text-muted-foreground">{tool.id}</code>}
               </TableCell>
-              <TableCell className="text-xs text-muted-foreground">{serviceLabel(tool)}</TableCell>
+              <TableCell className="text-xs text-muted-foreground"><div className="flex flex-wrap items-center gap-1.5"><span>{serviceLabel(tool)}</span>{tool.source === "builtin" && <Badge variant="outline">{builtinOriginBadge(locale)}</Badge>}</div></TableCell>
               <TableCell>
                 <Badge variant="outline" className={`tool-access-badge tool-access-${level}`}>
                   {AccessIcon && <AccessIcon aria-hidden="true" />}{accessLabel(level)}

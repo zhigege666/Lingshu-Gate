@@ -75,11 +75,12 @@ export function DashboardPage({ health, healthError, servers, tools, principalId
               <Button size="sm" variant={hours === 24 ? "secondary" : "ghost"} aria-pressed={hours === 24} onClick={() => selectHours(24)}>{t("dashboard24Hours")}</Button>
               <Button size="sm" variant={hours === 168 ? "secondary" : "ghost"} aria-pressed={hours === 168} onClick={() => selectHours(168)}>{t("dashboard7Days")}</Button>
             </div>
-            <Button size="sm" variant="outline" aria-label={t("refresh")} onClick={refreshStatistics} disabled={statisticsLoading}><RefreshCw className="size-4" />{t("refresh")}</Button>
+            <Button size="sm" variant="outline" aria-label={t("refresh")} onClick={refreshStatistics} disabled={statisticsLoading}><RefreshCw className={`size-4${statisticsLoading ? " animate-spin" : ""}`} />{t("refresh")}</Button>
           </div>
         </div>
 
-        {statisticsLoading || (!currentStatistics && !statisticsError) ? <div className="dashboard-metric-grid"><MetricSkeleton /><MetricSkeleton /><MetricSkeleton /><MetricSkeleton /></div> : statisticsError || !currentStatistics ? <Card><CardContent className="p-5 text-sm text-muted-foreground" role="status">{t("dashboardStatsUnavailable")}</CardContent></Card> : <>
+        {statisticsError && currentStatistics && <p className="text-xs text-destructive" role="status">{t("dashboardStatsUnavailable")}</p>}
+        {!currentStatistics ? (statisticsError && !statisticsLoading ? <Card><CardContent className="p-5 text-sm text-muted-foreground" role="status">{t("dashboardStatsUnavailable")}</CardContent></Card> : <div className="dashboard-metric-grid"><MetricSkeleton /><MetricSkeleton /><MetricSkeleton /><MetricSkeleton /></div>) : <>
           <div className="dashboard-metric-grid">
             <Metric title={t("dashboardToolRequests")} value={currentStatistics.totals.requests.toLocaleString(locale)} hint={t("dashboardToolRequestsHint")} icon={<MousePointerClick className="size-[18px]" />} />
             <Metric title={t("dashboardMcpCalls")} value={currentStatistics.totals.mcp_calls.toLocaleString(locale)} hint={t("dashboardMcpCallsHint")} icon={<Server className="size-[18px]" />} />
