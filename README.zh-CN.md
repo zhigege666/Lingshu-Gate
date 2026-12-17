@@ -2,7 +2,7 @@
 
 自托管 MCP 网关：连接工具，限定谁可以调用，并记录调用结果。
 
-[English](README.md) · [下载 0.5.15](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.15) · [开始使用](docs/zh-CN/getting-started.md) · [文档](docs/zh-CN/README.md) · [安全](SECURITY.zh-CN.md)
+[English](README.md) · [下载 0.5.16](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.16) · [开始使用](docs/zh-CN/getting-started.md) · [文档](docs/zh-CN/README.md) · [安全](SECURITY.zh-CN.md)
 
 <img src="docs/images/console/zh-CN/v0.5.0-discovery.png" alt="Lingshu Gate 0.5.0：每条授权的固定工具、逻辑组和有界文本预览" width="1200">
 
@@ -30,7 +30,7 @@
 
 ### 已发布 Docker 本机试用
 
-校验并解压 `lingshu-gate-v0.5.15-docker-compose.tar.gz`，进入该目录后执行：
+校验并解压 `lingshu-gate-v0.5.16-docker-compose.tar.gz`，进入该目录后执行：
 
 ```bash
 cp .env.quickstart.example .env.quickstart
@@ -64,6 +64,14 @@ uv run lingshu-gate
 [内置 demo 流程](docs/zh-CN/first-call.md)不需要外部服务账号或桌面 MCP 客户端。启动独立内存 demo，在 Gate 中接入，审核并发布三个工具，创建独立只读调用者，再使用实际返回的引用和修订完成 `tools/list → gate_catalog_search → gate_tool_describe → gate_tool_invoke`。
 
 核对成功审计、写入拒绝且计数不变、错误修订拒绝、demo 停止/恢复和调用者撤销。Gate 启动、工具发现、分类确认、发布分别进行；访问仍须同时满足资源权限和 token scope。
+
+## 0.5.16 — 控制台高频流程精简、OAuth 批量持续授权与响应式样式优化
+
+- 在 OAuth 同意页新增“全部持续授权（只读 / 读写）”一键预设；持有人确认的实时工具变更仍受限于令牌既有 OAuth 范围，客户端缓存刷新与 OAuth 授权保持相互独立。
+- 精简构建部署、配置应用启动、业务凭据、OAuth 基础设施、服务详情、工具分类、调用审计与外部身份授权等高频操作链路。
+- 修复表格固定列悬停与键盘聚焦背景断层，统一暗色模式语义主题 Token，并优化窄屏表单折叠与仪表盘异常提醒换行。
+
+参见[我的授权](docs/zh-CN/my-authorizations.md)、[更新记录](CHANGELOG.zh-CN.md)和[双语发行说明](packaging/release-notes.md)。
 
 ## 0.5.15 — 节点互联
 

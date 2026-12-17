@@ -2,7 +2,7 @@
 
 A self-hosted MCP gateway that connects tools, limits who can call them, and records what happened.
 
-[简体中文](README.zh-CN.md) · [Download 0.5.15](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.15) · [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Security](SECURITY.md)
+[简体中文](README.zh-CN.md) · [Download 0.5.16](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.16) · [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Security](SECURITY.md)
 
 <img src="docs/images/console/en-US/v0.5.0-discovery.png" alt="Lingshu Gate 0.5.0: per-authorization pinned tools, logical groups and bounded text previews" width="1200">
 
@@ -30,7 +30,7 @@ Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/). Read `data/initial-admin-
 
 ### Released Docker trial
 
-Verify and extract `lingshu-gate-v0.5.15-docker-compose.tar.gz`, enter that directory and run:
+Verify and extract `lingshu-gate-v0.5.16-docker-compose.tar.gz`, enter that directory and run:
 
 ```bash
 cp .env.quickstart.example .env.quickstart
@@ -64,6 +64,14 @@ For a source Docker build, run `mkdir -p runtime/workspace` and `docker compose 
 The [included demo walkthrough](docs/first-call.md) needs no external service account or desktop MCP client. Start the independent in-memory demo, connect it in Gate, review and publish three tools, then create a separate read-only caller. Follow `tools/list → gate_catalog_search → gate_tool_describe → gate_tool_invoke` using the returned tool reference and revision.
 
 Check the successful audit, deny a write with an unchanged counter, reject an invalid revision, stop/restart the demo and revoke the caller. Gate startup, tool discovery, classification confirmation and publication are separate steps; access still requires both resource grants and token scope.
+
+## 0.5.16 — Streamlined Console workflows, bulk OAuth consent presets, and responsive UI polish
+
+- Add bulk continuous read-only and read-and-write authorization presets on the OAuth consent page; owner-confirmed live tool changes stay within each token's existing OAuth scopes, and client cache refresh remains separate from OAuth authorization.
+- Reduce multi-step friction across Builds, Configs, Business Credentials, OAuth Infrastructure, Servers, Tool Classifications, Invocation Audit, and External Identity Grants.
+- Fix sticky table column hover/focus background seams, unify dark-mode semantic color tokens, and improve narrow-viewport form stacking and dashboard attention wrapping.
+
+See [My authorizations](docs/my-authorizations.md), the [changelog](CHANGELOG.md) and the [bilingual release notes](packaging/release-notes.md).
 
 ## 0.5.15 — Node links
 

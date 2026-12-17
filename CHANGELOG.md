@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.16
+
+- Add bulk continuous read-only and read-and-write authorization presets on the OAuth consent page with synchronized write-risk feedback, inline mode filters, and clearer selected-tool indicators. Owner-confirmed live tool changes remain within each token's existing OAuth scopes, and client cache refresh remains separate from OAuth authorization.
+- Streamline high-frequency Console workflows across Builds (inline quick-deploy dialog), Configs (optional Save + Apply + Start), Business Credentials and one-time tokens (copy-first completion), OAuth Infrastructure (save URLs and generate signing key shortcut), Servers (pending classification navigation cue), Tool Classifications, Invocation Audit, and External Identity Grants (unified "All authorized tools" filter).
+- Improve Console accessibility, empty-state/error recovery, sticky table column hover/selection/focus background parity, dark-mode semantic color token usage, narrow-viewport form and key-value stacking, dashboard attention bar wrapping, and `.gate-form-row` form alignment consistency.
+- No new runtime dependencies or SQLite database migrations are added over 0.5.15.
+
 ## 0.5.15
 
 - Add opt-in Node links with peer verification, LAN-first routing, per-service sharing and source labels in existing user and token authorization flows. Clients can use one Gate endpoint for multiple explicitly linked providers.
