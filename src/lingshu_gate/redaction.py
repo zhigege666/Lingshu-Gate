@@ -8,7 +8,7 @@ from typing import Any
 
 REDACTED = "[REDACTED]"
 SENSITIVE_KEY_PATTERN = re.compile(
-    r"(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key|client[_-]?secret|refresh[_-]?token|^code$|auth[_-]?code|code[_-]?verifier|csrf)",
+    r"(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key|client[_-]?secret|refresh[_-]?token|^code$|auth[_-]?code|code[_-]?verifier|csrf|密码|密碼|口令|令牌)",
     re.IGNORECASE,
 )
 SENSITIVE_FLAG_PATTERN = re.compile(
@@ -31,6 +31,40 @@ OAUTH_INLINE_SECRET_PATTERN = re.compile(
     r"(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+)"
 )
 HTTP_URL_PATTERN = re.compile(r"(?i)\bhttps?://[^\s\"'<>]+")
+
+
+def rpc_error_code(code: Any, known_secrets: Iterable[str] = ()) -> int | None:
+    """只有 JSON-RPC 保留区内的整数可用作协议诊断码。"""
+    if type(code) is int and -32768 <= code <= -32000 and str(code) not in known_secrets:
+        return code
+    return None
+
+
+def rpc_log_summary(message: Any, known_secrets: Iterable[str] = ()) -> dict[str, Any]:
+    """异步读线程无法可靠关联原调用的秘密，只保留协议诊断字段。"""
+    if not isinstance(message, dict):
+        return {"kind": "invalid"}
+    summary: dict[str, Any] = {}
+    if type(message.get("id")) is int:
+        summary["id"] = message["id"]
+    if "error" in message:
+        error = message["error"]
+        code = error.get("code") if isinstance(error, dict) else None
+        summary.update(kind="error", error_code=rpc_error_code(code, known_secrets))
+    elif "result" in message:
+        summary["kind"] = "result"
+        result = message["result"]
+        if isinstance(result, dict):
+            if type(result.get("isError")) is bool:
+                summary["isError"] = result["isError"]
+            if isinstance(result.get("content"), list):
+                summary["content_count"] = len(result["content"])
+    else:
+        summary["kind"] = "request" if "id" in message else "notification"
+        method = message.get("method")
+        if method in ("server/discover", "initialize", "notifications/initialized", "tools/list", "tools/call", "ping"):
+            summary["method"] = method
+    return summary
 
 
 def redact_text(value: str, *, known_secrets: Iterable[str] = (), limit: int = 16_000) -> str:
@@ -65,7 +99,7 @@ def redact_validation_errors(errors: Iterable[Mapping[str, Any]]) -> list[dict[s
 def redact_value(value: Any, *, key: str | None = None, known_secrets: Iterable[str] = ()) -> Any:
     # Reserved JSON-RPC error numbers drive protocol negotiation. OAuth
     # authorization codes, positive codes and string values stay secret.
-    if key and key.lower() == "code" and type(value) is int and -32768 <= value <= -32000 and str(value) not in known_secrets:
+    if key and key.lower() == "code" and rpc_error_code(value, known_secrets) is not None:
         return value
     if key and SENSITIVE_KEY_PATTERN.search(key):
         return REDACTED

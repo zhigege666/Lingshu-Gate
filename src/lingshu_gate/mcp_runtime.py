@@ -24,7 +24,7 @@ from lingshu_gate.domain.dispatch_lock import DispatchLock
 from lingshu_gate.domain.operation_deadline import operation_lock
 from lingshu_gate.domain.tool_structure import check_tool_structure
 from lingshu_gate.endpoint_security import redact_endpoint
-from lingshu_gate.invocation_payloads import audit_header_values, snapshot
+from lingshu_gate.invocation_payloads import InvocationRedaction, audit_header_values
 from lingshu_gate.logging import log_event
 from lingshu_gate.mcp_config_loader import McpConfigLoader, McpConfigScanStatus
 from lingshu_gate.mcp_container import docker_available
@@ -38,11 +38,11 @@ from lingshu_gate.mcp_runtime_state_store import (
     McpRuntimeIntent,
     McpRuntimeStateStore,
 )
-from lingshu_gate.mcp_stdio_client import StdioMcpClient
+from lingshu_gate.mcp_stdio_client import McpProtocolError, StdioMcpClient
 from lingshu_gate.models import McpServerListResponse, McpServerStatusResponse, ToolDefinition
 from lingshu_gate.observability_store import ObservabilityStore
 from lingshu_gate.registry import ToolExecutionError, ToolRecord, ToolRegistry
-from lingshu_gate.redaction import redact_text
+from lingshu_gate.redaction import REDACTED, redact_text, rpc_error_code, rpc_log_summary
 from lingshu_gate.tool_files import ToolFileError, ToolFileStore
 from lingshu_gate.user_credential_store import UserCredentialBindingError, UserCredentialStore
 from lingshu_gate.domain.mcp_request_outcome import find_request_timeout
@@ -1592,12 +1592,16 @@ class McpRuntimeManager:
         self, server_id: str, tool_name: str, arguments: dict[str, Any], *,
         user_id: str, retry_read_only: bool = False,
         audit_snapshot: Callable[[dict[str, Any]], None] | None = None,
+        audit_redaction: InvocationRedaction | None = None,
         dispatch_guard: Callable[[], None] | None = None,
         arguments_guard: Callable[[dict[str, Any]], None] | None = None,
         dispatch_started: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         # Secrets stay local to this invocation and are never handed to audit storage.
         secrets: list[str] = []
+        if audit_snapshot is not None and audit_redaction is None:
+            audit_redaction = InvocationRedaction()
+            audit_redaction.prepare(arguments)
         try:
             output = self._invoke_mcp_tool_for_user(
                 server_id, tool_name, arguments, user_id=user_id,
@@ -1608,13 +1612,26 @@ class McpRuntimeManager:
                 dispatch_started=dispatch_started,
             )
         except Exception as exc:
-            if audit_snapshot is not None and not isinstance(exc, UserCredentialBindingError):
-                audit_snapshot(snapshot({"ok": False, "output": exc.to_payload() if isinstance(exc, ToolExecutionError) else None,
-                                         "error": str(exc)}, known_secrets=secrets))
+            if audit_snapshot is not None and audit_redaction is not None and not isinstance(exc, UserCredentialBindingError):
+                # 协议异常可包含完整的下游报文。仅在持久化副本中用协议类型和错误码替代原文。
+                if isinstance(exc, McpProtocolError):
+                    code = rpc_error_code(exc.code, secrets)
+                    error = type(exc).__name__ + (f" ({code})" if code is not None else "")
+                else:
+                    error = str(exc)
+                audit_snapshot(audit_redaction.capture(
+                    {"ok": False, "output": exc.to_payload() if isinstance(exc, ToolExecutionError) else None,
+                     "error": error}, known_secrets=secrets))
             raise
         else:
-            if audit_snapshot is not None:
-                audit_snapshot(snapshot({"ok": True, "output": output, "error": None}, known_secrets=secrets))
+            if audit_snapshot is not None and audit_redaction is not None:
+                # 错误诊断和原始控制台流中的无标签文本没有可靠的凭据边界。
+                recorded = output
+                if output.get("isError") is True or tool_name.lower().rsplit("_", 1)[-1] == "console":
+                    recorded = rpc_log_summary({"result": output})
+                    recorded["content"] = REDACTED
+                audit_snapshot(audit_redaction.capture(
+                    {"ok": True, "output": recorded, "error": None}, known_secrets=secrets))
             return output
         finally:
             secrets.clear()

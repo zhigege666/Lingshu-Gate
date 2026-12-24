@@ -2,7 +2,7 @@
 
 A self-hosted MCP gateway that connects tools, limits who can call them, and records what happened.
 
-[简体中文](README.zh-CN.md) · [Download 0.5.16](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.16) · [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Security](SECURITY.md)
+[简体中文](README.zh-CN.md) · [Download 0.5.17](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.17) · [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Security](SECURITY.md)
 
 <img src="docs/images/console/en-US/v0.5.0-discovery.png" alt="Lingshu Gate 0.5.0: per-authorization pinned tools, logical groups and bounded text previews" width="1200">
 
@@ -30,7 +30,7 @@ Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/). Read `data/initial-admin-
 
 ### Released Docker trial
 
-Verify and extract `lingshu-gate-v0.5.16-docker-compose.tar.gz`, enter that directory and run:
+Verify and extract `lingshu-gate-v0.5.17-docker-compose.tar.gz`, enter that directory and run:
 
 ```bash
 cp .env.quickstart.example .env.quickstart
@@ -64,6 +64,15 @@ For a source Docker build, run `mkdir -p runtime/workspace` and `docker compose 
 The [included demo walkthrough](docs/first-call.md) needs no external service account or desktop MCP client. Start the independent in-memory demo, connect it in Gate, review and publish three tools, then create a separate read-only caller. Follow `tools/list → gate_catalog_search → gate_tool_describe → gate_tool_invoke` using the returned tool reference and revision.
 
 Check the successful audit, deny a write with an unchanged counter, reject an invalid revision, stop/restart the demo and revoke the caller. Gate startup, tool discovery, classification confirmation and publication are separate steps; access still requires both resource grants and token scope.
+
+## 0.5.17 — Personal cloud skills, Console navigation and log redaction
+
+- Upload a `SKILL.md`, folder or ZIP in **Workspace → Skills**. Review the scan and publish a version, then choose which business authorizations can read it through `gate_skill_search` and `gate_skill_read`. Gate never runs uploaded scripts.
+- The Console now groups pages under **Workspace**, **Services & administration** and **Operations**. Open **Workspace → Client authorizations** to manage client access. Changing an external grant’s Client ID clears its skill assignments.
+- Gate masks more credential echoes in new [invocation records](docs/invocation-recording.md) and limits transport diagnostics. Live responses and historical records stay unchanged.
+- Stop Gate and back up the database, data directory, configuration and keys before SQLite migration `0028_skills`. Existing clients start with no skills.
+
+See [Personal cloud skills](docs/skills.md), [Client authorizations](docs/my-authorizations.md), [upgrade and rollback](docs/releases.md), the [changelog](CHANGELOG.md) and the [bilingual release notes](packaging/release-notes.md).
 
 ## 0.5.16 — Streamlined Console workflows, bulk OAuth consent presets, and responsive UI polish
 
@@ -253,6 +262,7 @@ Native archives bundle Gate, not every project runtime. Downstream launch and bu
 
 - [Getting started: native, Docker, production and source](docs/getting-started.md)
 - [First successful and denied calls](docs/first-call.md)
+- [Personal cloud skills](docs/skills.md)
 - [Tool argument policies](docs/argument-policies.md)
 - [Private HTTP MCP connector](docs/private-connector.md)
 - [Selected OpenAPI operations](docs/openapi-adapter.md)

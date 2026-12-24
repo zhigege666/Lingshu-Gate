@@ -4,9 +4,16 @@
 
 Lingshu Gate 发行自动化会生成可直接运行的原生包、Docker Compose 部署包，以及只在 Tag 发行提供的 Core 离线镜像。每个已发布资产都由 `SHA256SUMS` 和仓库 Build Provenance Attestation 覆盖。
 
-当前源码版本为 `0.5.16`。本版精简控制台高频操作流程、新增 OAuth 批量持续授权预设并完善全站交互与响应式样式，相对 0.5.15 不新增运行依赖或数据库迁移。运行时、Python 元数据、CLI 和归档名称统一使用 `src/lingshu_gate/_version.py`。参见[双语发行说明](../../packaging/release-notes.md)、[配置说明](configuration.md)和[版本更新检查](release-updates.md)。
+当前源码版本为 `0.5.17`。本版新增[个人云端 Skills](skills.md)，调整控制台分组和[客户端授权](my-authorizations.md)，并限制[调用记录](invocation-recording.md)和传输诊断中的敏感信息。运行时、Python 元数据、CLI 和归档名称统一使用 `src/lingshu_gate/_version.py`。参见[双语发行说明](../../packaging/release-notes.md)、[配置说明](configuration.md)和[版本更新检查](release-updates.md)。
 
-升级会执行 `0027_node_links` 及此前尚未应用的迁移，包括 `0026_gate_token_recovery`、`0025_gate_release_updates` 和 `0024_business_credentials`。从 0.5.0 之前升级时还包括 `0022_tool_preferences` 和 `0023_tool_argument_policy`。创建可恢复令牌后，应将 `<data-dir>/api-token-recovery.key` 纳入备份。应一致备份数据库、配置和全部凭据密钥。业务账号密文保存在 Gate 数据库中，对应密钥为 `<data-dir>/business-credentials/credential.key`，开始使用业务凭据后必须纳入备份。远端浏览器密码库有独立的密钥与生命周期。0.5.0 之前的二进制不执行参数策略，0.5.2 之前的二进制不执行受管浏览器限制。专用实例要求、目标兼容性检查和独立清理操作见[业务凭据指南](business-credentials.md)。
+## 升级到 0.5.17
+
+1. 检查已注册工具是否与 [MCP 网关](mcp-gateway.md)保留的 `gate_skill_search`、`gate_skill_read` 重名。停止 Gate，对 SQLite 数据库、完整数据目录、配置和密钥做[一致备份](deployment.md#备份)。记录旧版本及其镜像摘要或原生包，按私有数据要求保护备份。
+2. 只启动一个 Core。迁移 `0028_skills` 为技能、版本、文件和授权关联创建空表，现有授权默认不分配技能。此后上传的文件和历史版本会进入数据库及其备份。
+3. 核对就绪状态与运行版本。用示例技能和专用业务授权，检查两个技能工具只在勾选后出现，撤销后下一次读取会被拒绝。客户端可能需要刷新缓存才能更新描述。
+4. 如需回退，停止 Core，保留故障现场，恢复旧版程序及其配套的升级前备份。重新开放访问前，核对备份之后的授权、撤销和上传记录。旧版缺少技能权限控制和本版新增的日志脱敏。
+
+此前尚未应用的迁移包括 `0027_node_links`、`0026_gate_token_recovery`、`0025_gate_release_updates` 和 `0024_business_credentials`。从 0.5.0 之前升级时还包括 `0022_tool_preferences` 和 `0023_tool_argument_policy`。创建可恢复令牌后，应将 `<data-dir>/api-token-recovery.key` 纳入备份。应一致备份数据库、配置和全部凭据密钥。业务账号密文保存在 Gate 数据库中，对应密钥为 `<data-dir>/business-credentials/credential.key`，开始使用业务凭据后必须纳入备份。远端浏览器密码库有独立的密钥与生命周期。0.5.0 之前的二进制不执行参数策略，0.5.2 之前的二进制不执行受管浏览器限制。专用实例要求、目标兼容性检查和独立清理操作见[业务凭据指南](business-credentials.md)。
 
 当前源码控制台还包含卡片式工具目录，支持按具体 MCP 部署筛选、展示实际读写要求，并将选中工具带入调用编辑器。工具发现新增当前请求的 `metadata.gate_access` 展示快照，详见[运维指南](operations.md#工具目录)。策略、发现偏好与业务账号存储均适用上述一致备份要求。
 

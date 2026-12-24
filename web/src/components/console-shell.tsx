@@ -1,6 +1,6 @@
 import {
   cloneElement, forwardRef, isValidElement, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState,
-  type ComponentPropsWithRef, type ComponentRef, type ReactNode, type RefObject,
+  type ComponentPropsWithRef, type ComponentRef, type MouseEvent, type ReactNode, type RefObject,
 } from "react"
 import {
   ApiOutlined, DownOutlined, GlobalOutlined, LogoutOutlined, MenuFoldOutlined, MenuOutlined,
@@ -9,7 +9,7 @@ import {
 import { Avatar, Button, Drawer, Dropdown, Menu, Select, Tooltip, type MenuProps } from "antd"
 import type { AuthUser } from "@/components/auth-gate"
 import { useConsoleDesign } from "@/components/console-design-provider"
-import type { ConsoleNavItem } from "@/routing/use-console-navigation"
+import type { ConsoleNavGroup } from "@/routing/use-console-navigation"
 import type { ConsoleView } from "@/routing/console-routes"
 import { consoleViewHash } from "@/routing/use-console-route"
 
@@ -18,8 +18,7 @@ type Props = {
   title: string
   user: AuthUser
   version: string
-  groups: Array<{ title: string; items: ConsoleView[] }>
-  items: Record<ConsoleView, ConsoleNavItem>
+  groups: ConsoleNavGroup[]
   busy: boolean
   onNavigate: (view: ConsoleView) => void
   onSearch: () => void
@@ -50,7 +49,7 @@ function readInitialRailCollapsed(): boolean {
   }
 }
 
-export function ConsoleShell({ view, title, user, version, groups, items, busy, onNavigate, onSearch, onRefresh, onLogout, children }: Props) {
+export function ConsoleShell({ view, title, user, version, groups, busy, onNavigate, onSearch, onRefresh, onLogout, children }: Props) {
   const { theme, setTheme, locale, setLocale } = useConsoleDesign()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [railCollapsed, setRailCollapsed] = useState(readInitialRailCollapsed)
@@ -89,18 +88,28 @@ export function ConsoleShell({ view, title, user, version, groups, items, busy, 
   if (!roles.length && user.role) roles.push(user.role)
   const roleLabels = roles.map(role => Object.hasOwn(roleNames, role) ? roleNames[role] : role).join(", ")
   const languageOptions = [{ value: "zh-CN", label: "中文" }, { value: "en-US", label: "English" }]
-  const allowedIds = groups.flatMap(group => group.items)
-  function navigate(key: string) {
-    if (!allowedIds.includes(key as ConsoleView)) return
-    onNavigate(key as ConsoleView)
+  const activeEntry = groups.flatMap(group => group.entries).find(entry => entry.pages.some(page => page.id === view))
+  function navigate(next: ConsoleView) {
+    // 重选当前页时保留服务、交付记录等深链中的对象。
+    if (next !== view) onNavigate(next)
     setMobileOpen(false)
     setAccountOpen(false)
   }
+  function routeLink(id: ConsoleView) {
+    return {
+      href: consoleViewHash(id),
+      onClick: (event: MouseEvent<HTMLAnchorElement>) => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+        event.preventDefault()
+        navigate(id)
+      },
+    }
+  }
   const mobileItems: MenuProps["items"] = groups.map(group => ({
-    type: "group", key: items[group.items[0]].section, label: group.title,
-    children: group.items.map(id => {
-      const Icon = items[id].icon
-      return { key: id, label: items[id].label, icon: <Icon size={16} aria-hidden="true" /> }
+    type: "group", key: group.section, label: group.title,
+    children: group.entries.map(entry => {
+      const { id, icon: Icon } = entry.pages[0]
+      return { key: id, label: entry.label, icon: <Icon size={16} aria-hidden="true" />, onClick: () => navigate(id) }
     }),
   }))
 
@@ -154,26 +163,36 @@ export function ConsoleShell({ view, title, user, version, groups, items, busy, 
     </header>
 
     <nav className="console-rail" data-console-nav="desktop" aria-label={zh ? "主导航" : "Main navigation"}>
-      {groups.map(group => {
-        const section = items[group.items[0]].section
-        return <div className="console-nav-group" key={section}>
+      {groups.map(group => (
+        <div className="console-nav-group" key={group.section}>
           <div className="console-nav-group-title">{group.title}</div>
-          {group.items.map(id => {
-            const Icon = items[id].icon
-            return <a key={id} ref={view === id ? activeNavItem : undefined} href={consoleViewHash(id)} className="console-rail-item" data-active={view === id} aria-current={view === id ? "page" : undefined} title={items[id].label} onClick={event => {
-              if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-              event.preventDefault()
-              navigate(id)
-            }}><Icon size={17} aria-hidden="true" /><span>{items[id].label}</span></a>
+          {group.entries.map(entry => {
+            const { id, icon: Icon } = entry.pages[0]
+            const active = entry === activeEntry
+            return <a key={id} ref={active ? activeNavItem : undefined} {...routeLink(id)}
+              className="console-rail-item" data-active={active}
+              aria-current={active ? (entry.pages.length > 1 ? "location" : "page") : undefined}
+              title={entry.label} aria-label={entry.label}>
+              <Icon size={17} aria-hidden="true" /><span>{entry.label}</span>
+            </a>
           })}
         </div>
-      })}
+      ))}
     </nav>
     <Drawer title="Lingshu Gate" placement="left" size={280} open={mobileOpen} onClose={() => setMobileOpen(false)} styles={{ body: { padding: "var(--space-3)" } }} footer={<Select style={{ width: "100%" }} value={locale} onChange={setLocale} prefix={<GlobalOutlined />} aria-label={zh ? "语言" : "Language"} options={languageOptions} />}>
-      <Menu items={mobileItems} selectedKeys={[view]} mode="inline" onClick={({ key }) => navigate(key)} />
+      <Menu items={mobileItems} selectedKeys={activeEntry ? [activeEntry.pages[0].id] : []} mode="inline" />
     </Drawer>
     <main className="console-main">
-      <div className={`console-content${view === "servers" ? " console-content-services" : ""}`}>{children}</div>
+      <div className={`console-content${view === "servers" ? " console-content-services" : ""}`}>
+        {activeEntry && activeEntry.pages.length > 1 && (
+          <nav className="console-page-links" data-console-nav="pages" aria-label={activeEntry.label}>
+            {activeEntry.pages.map(page => (
+              <a key={page.id} {...routeLink(page.id)} aria-current={page.id === view ? "page" : undefined}>{page.label}</a>
+            ))}
+          </nav>
+        )}
+        {children}
+      </div>
     </main>
   </div>
 }

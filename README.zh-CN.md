@@ -2,7 +2,7 @@
 
 自托管 MCP 网关：连接工具，限定谁可以调用，并记录调用结果。
 
-[English](README.md) · [下载 0.5.16](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.16) · [开始使用](docs/zh-CN/getting-started.md) · [文档](docs/zh-CN/README.md) · [安全](SECURITY.zh-CN.md)
+[English](README.md) · [下载 0.5.17](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.17) · [开始使用](docs/zh-CN/getting-started.md) · [文档](docs/zh-CN/README.md) · [安全](SECURITY.zh-CN.md)
 
 <img src="docs/images/console/zh-CN/v0.5.0-discovery.png" alt="Lingshu Gate 0.5.0：每条授权的固定工具、逻辑组和有界文本预览" width="1200">
 
@@ -30,7 +30,7 @@
 
 ### 已发布 Docker 本机试用
 
-校验并解压 `lingshu-gate-v0.5.16-docker-compose.tar.gz`，进入该目录后执行：
+校验并解压 `lingshu-gate-v0.5.17-docker-compose.tar.gz`，进入该目录后执行：
 
 ```bash
 cp .env.quickstart.example .env.quickstart
@@ -64,6 +64,15 @@ uv run lingshu-gate
 [内置 demo 流程](docs/zh-CN/first-call.md)不需要外部服务账号或桌面 MCP 客户端。启动独立内存 demo，在 Gate 中接入，审核并发布三个工具，创建独立只读调用者，再使用实际返回的引用和修订完成 `tools/list → gate_catalog_search → gate_tool_describe → gate_tool_invoke`。
 
 核对成功审计、写入拒绝且计数不变、错误修订拒绝、demo 停止/恢复和调用者撤销。Gate 启动、工具发现、分类确认、发布分别进行；访问仍须同时满足资源权限和 token scope。
+
+## 0.5.17 — 个人云端 Skills、控制台分组与日志脱敏
+
+- 在「工作台 → Skills」上传 `SKILL.md`、文件夹或 ZIP。核对扫描结果并发布版本后，逐条选择可通过 `gate_skill_search` 和 `gate_skill_read` 读取内容的业务授权。Gate 不执行上传的脚本。
+- 控制台按「工作台」「服务与管理」「运行」分组。在「工作台 → 客户端授权」管理个人授权。更改外部授权的 Client ID 会清空该记录的 Skills 授权。
+- Gate 对新增[调用记录](docs/zh-CN/invocation-recording.md)中的更多凭据回显进行脱敏，并限制传输诊断内容。实时回执和历史记录保持不变。
+- SQLite 迁移 `0028_skills` 前请停机，一致备份数据库、数据目录、配置和密钥。现有客户端默认不分配任何 Skill。
+
+参见[个人云端 Skills](docs/zh-CN/skills.md)、[客户端授权](docs/zh-CN/my-authorizations.md)、[升级与回退](docs/zh-CN/releases.md)、[更新记录](CHANGELOG.zh-CN.md)和[双语发行说明](packaging/release-notes.md)。
 
 ## 0.5.16 — 控制台高频流程精简、OAuth 批量持续授权与响应式样式优化
 
@@ -255,6 +264,7 @@ Core 管理的凭据加密保存；辅助进程使用独立受保护本地凭据
 
 - [开始使用：原生、Docker、生产与源码](docs/zh-CN/getting-started.md)
 - [第一次成功与拒绝调用](docs/zh-CN/first-call.md)
+- [个人云端 Skills](docs/zh-CN/skills.md)
 - [工具参数限制](docs/zh-CN/argument-policies.md)
 - [私网 HTTP MCP 连接器](docs/zh-CN/private-connector.md)
 - [选定 OpenAPI 操作](docs/zh-CN/openapi-adapter.md)

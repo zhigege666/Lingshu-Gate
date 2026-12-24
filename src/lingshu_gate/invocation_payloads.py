@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 import math
-from http.cookies import CookieError, SimpleCookie
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from html import unescape
+from http.cookies import CookieError, SimpleCookie
 from typing import Any
 
 from lingshu_gate.database import SQLiteDatabase
@@ -15,6 +17,94 @@ MAX_PAYLOAD_BYTES = 32_768
 MAX_DEPTH = 12
 MAX_NODES = 1_000
 _HEADER = re.compile(r"(?im)\b(authorization|cookie|set-cookie)\s*:\s*[^\r\n]*")
+_JSON_START = re.compile(r'^\s*(?:"\s*)?(?:\{|\[\s*(?:[\[{"\d\]-]|true|false|null))')
+_SECRET_LABEL = re.compile(
+    r"""(?i)(["']?(?:口令|密码|密碼|令牌|password|passwd|secret|token|api[_-]?key)["']?\s*[:：=](?:\s|&nbsp;)*)"""
+    r"""("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|<[^>\r\n]+>(?:(?!</?(?:p|br|div|li|td)\b)[^\r\n])*|[^\s，；。;,<]+)"""
+)
+_TAG = re.compile(r"<[^<>]+>")
+
+
+def _mask_echoes(value: str, secrets: tuple[str, ...]) -> str:
+    # 仅拆分原文，避免短口令再次命中替换标记，或将口令编译进全局正则缓存。
+    pieces = [value]
+    for secret in secrets:
+        if secret in value:
+            pieces = [part for piece in pieces for part in piece.split(secret)]
+    return REDACTED.join(pieces)
+
+
+@dataclass
+class InvocationRedaction:
+    """只在当前调用中使用，派发前收集原值，避免执行器修改参数后丢失依据。"""
+
+    sensitive_inputs: frozenset[str] = frozenset()
+    sensitive_outputs: frozenset[str] = frozenset()
+    _secrets: tuple[str, ...] | None = field(default=(), init=False, repr=False)
+
+    def prepare(self, arguments: Any) -> None:
+        self._secrets = self._collect(arguments, self.sensitive_inputs)
+
+    @staticmethod
+    def _collect(value: Any, fields: frozenset[str]) -> tuple[str, ...] | None:
+        values: list[str] = []
+        nodes = size = 0
+        remaining = MAX_PAYLOAD_BYTES * 2
+
+        def remember(value: str) -> None:
+            nonlocal size
+            if value and value != REDACTED:
+                size += len(value)
+                if size > MAX_PAYLOAD_BYTES or len(values) >= 128:
+                    raise ValueError
+                values.append(value)
+
+        def collect(item: Any, depth: int, sensitive: bool = False) -> None:
+            nonlocal nodes, remaining
+            nodes += 1
+            if nodes > MAX_NODES or depth > MAX_DEPTH:
+                raise ValueError
+            if type(item) is dict:
+                for key, child in item.items():
+                    if type(key) is str:
+                        collect(child, depth + 1, sensitive or key.lower() in fields or bool(SENSITIVE_KEY_PATTERN.search(key)))
+            elif type(item) in (list, tuple):
+                for child in item:
+                    collect(child, depth + 1, sensitive)
+            elif type(item) is str and item:
+                if sensitive:
+                    remember(item)
+                    return
+                remaining -= len(item)
+                if remaining < 0:
+                    raise ValueError
+                if _JSON_START.match(item):
+                    if len(item) > MAX_PAYLOAD_BYTES:
+                        raise ValueError
+                    try:
+                        nested = json.loads(item)
+                    except ValueError:
+                        if SENSITIVE_KEY_PATTERN.search(item):
+                            raise
+                    else:
+                        collect(nested, depth + 1)
+                        return
+                for match in _SECRET_LABEL.finditer(item):
+                    remember(unescape(_TAG.sub("", match[2])).strip().strip("\"'"))
+
+        try:
+            collect(value, 0)
+            return audit_secret_values(values)
+        except (ValueError, RecursionError):
+            return None
+
+    def capture(self, value: Any, *, is_input: bool = False, known_secrets: Iterable[str] = ()) -> dict[str, Any]:
+        # 同一回执内，非敏感键可能先于原始敏感字段出现，先识别再生成副本。
+        additional = () if is_input else self._collect(value, self.sensitive_outputs)
+        if self._secrets is None or additional is None:
+            return {"status": "truncated", "reasons": ["redaction_limit"]}
+        fields = self.sensitive_inputs if is_input else self.sensitive_outputs
+        return snapshot(value, known_secrets=(*self._secrets, *additional, *known_secrets), sensitive_fields=fields)
 
 
 def audit_header_values(headers: Mapping[str, str]) -> tuple[str, ...]:
@@ -53,20 +143,25 @@ def audit_secret_values(values: Iterable[str]) -> tuple[str, ...]:
 def snapshot(value: Any, *, known_secrets: Iterable[str] = (), sensitive_fields: Iterable[str] = ()) -> dict[str, Any]:
     """Produce a bounded JSON envelope, retaining JSON null, false and zero."""
     secrets = audit_secret_values(known_secrets)
+    key_secrets = tuple(secret for secret in secrets if len(secret) >= 4)
+    lookahead = max((len(secret) for secret in secrets), default=0)
     fields = frozenset(field.strip().lower() for field in sensitive_fields if isinstance(field, str) and field.strip())
     reasons: set[str] = set()
     active: set[int] = set()
     nodes = 0
     budget = MAX_PAYLOAD_BYTES - 1024
 
-    def text(value: str) -> str:
+    def text(value: str, *, key: bool = False) -> str:
         nonlocal budget
         if len(value) > budget:
             reasons.add("bytes")
         # Include the longest known secret beyond the budget so a boundary cannot
         # leave an unrecognizable credential prefix in the persisted snapshot.
-        value = value[:max(0, budget) + max((len(secret) for secret in secrets), default=0)]
-        value = redact_text(_HEADER.sub(lambda m: m.group(1) + ": " + REDACTED, value), limit=MAX_PAYLOAD_BYTES, known_secrets=secrets)
+        value = value[:max(0, budget) + lookahead]
+        value = _mask_echoes(value, key_secrets if key else secrets)
+        value = _HEADER.sub(lambda m: m.group(1) + ": " + REDACTED, value)
+        value = _SECRET_LABEL.sub(lambda m: m.group(1) + REDACTED, value)
+        value = redact_text(value, limit=MAX_PAYLOAD_BYTES)
         encoded = json.dumps(value, ensure_ascii=True)
         if len(encoded) > budget:
             reasons.add("bytes")
@@ -93,6 +188,19 @@ def snapshot(value: Any, *, known_secrets: Iterable[str] = (), sensitive_fields:
             reasons.add("unsupported_number")
             return "[UNSUPPORTED]"
         if type(item) is str:
+            # MCP 的文本块可能再次封装 JSON。解析和重编码共享外层深度、节点、字节预算。
+            if _JSON_START.match(item):
+                if len(item) > MAX_PAYLOAD_BYTES:
+                    reasons.add("bytes")
+                    return "[TRUNCATED]"
+                try:
+                    nested = json.loads(item)
+                except (ValueError, RecursionError):
+                    if SENSITIVE_KEY_PATTERN.search(item) or _SECRET_LABEL.search(item):
+                        return REDACTED
+                else:
+                    safe = visit(nested, depth + 1)
+                    return json.dumps(safe, ensure_ascii=False, separators=(",", ":"))
             return text(item)
         if type(item) not in (dict, list, tuple):
             reasons.add("unsupported_type")
@@ -111,7 +219,7 @@ def snapshot(value: Any, *, known_secrets: Iterable[str] = (), sensitive_fields:
                     if type(key) is not str:
                         reasons.add("unsupported_key")
                         continue
-                    safe_key = text(key)
+                    safe_key = key if depth == 0 and key in ("ok", "output", "error") else text(key, key=True)
                     result[safe_key] = REDACTED if key.lower() in fields or SENSITIVE_KEY_PATTERN.search(key) else visit(child, depth + 1)
                 return result
             values = []

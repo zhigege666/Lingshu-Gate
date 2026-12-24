@@ -107,6 +107,12 @@ Saving a scope intersects currently published tools with current Gate capabiliti
 
 A later approved setup therefore configures trust, binds the provider subject to a Gate user, reviews/publishes tools and assigns ordinary Gate access, then enables the user's client-specific delegation. Provider consent and token issuance happen outside Gate. Use `activation_errors`, `scope_currently_authorized` and the record's `state` to diagnose local readiness; an enabled record is not evidence of an external login or live connection. `limits_enforced=true` describes an effectively enabled local grant, not provider consent; inactive records report it as false.
 
+### Skill access on an external delegation
+
+Changing `client_id` clears all [skill assignments](skills.md) on that grant in the same transaction. Review and select skills explicitly for the new client. Changing back does not restore the old selection.
+
+`scope_currently_authorized` describes the ordinary tool selection. When that selection becomes invalid, `skill_read_allowed` can remain true on an enabled, unexpired, unrevoked delegation with read access, valid external configuration, an allowed client and an active identity link. This flag alone grants no access. Gate checks the caller, token scope and selected skill on each read. Under **Workspace → Client authorizations**, open **Select skills** to revoke an assignment even when the row says **Tool scope changed, skills available**.
+
 ## JWT verification and authorization
 
 The verifier uses [PyJWT's signature and claim validation](https://pyjwt.readthedocs.io/en/stable/api.html) with a fixed algorithm allowlist. This tree accepts only RS256 public RSA signing keys of at least 2048 bits. It requires `kid`, exact `iss`, nonempty `sub`, `aud` and `exp`; `nbf` and `iat` are checked when present. `typ` must identify an access token: `at+jwt` is accepted, while `JWT` (including an omitted header type) also requires the signed `token_use=access` claim. Explicit `token_use=id` or any other token purpose is rejected. Token headers containing `jku`, `x5u`, embedded `jwk` or `crit` are rejected.

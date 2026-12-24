@@ -53,7 +53,7 @@ describe("personal workspace presentation", () => {
   })
   it("defaults to unified authorizations presenting personal tokens and OAuth grants", () => {
     const html = renderToStaticMarkup(<PersonalWorkspacePage {...props} view="myConnections" />)
-    expect(html).toContain("My authorizations")
+    expect(html).toContain("Client authorizations")
     expect(html).toContain("New authorization")
     expect(html).toContain("API token")
     expect(html).toContain("Gate OAuth")

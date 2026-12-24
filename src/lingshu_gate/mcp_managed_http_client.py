@@ -345,7 +345,7 @@ class ManagedHttpMcpClient:
             if not raw:
                 continue
             safe_raw = (
-                redact_text(raw, known_secrets=self._redaction_values, limit=4000)
+                f"[MCP managed HTTP {stream_name}: {len(raw)} characters]"
                 if self.settings.mcp_log_payloads and not self._sensitive_payloads
                 else f"[MCP managed HTTP {stream_name} payload suppressed]"
             )

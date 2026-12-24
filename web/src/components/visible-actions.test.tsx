@@ -13,12 +13,12 @@ const t: TFunction = key => translate("zh-CN", key)
 const noop = () => {}
 
 function Shell({ authType }: { authType: string }) {
-  const { navById, navGroups } = useConsoleNavigation({ locale: "zh-CN", t, can: () => true, authenticated: true })
+  const { navGroups } = useConsoleNavigation({ locale: "zh-CN", t, can: () => true, authenticated: true })
   const user: AuthUser = {
     id: "example-user", username: "example", display_name: "Example", role: "admin", roles: ["admin"],
     permissions: [], status: "active", must_change_password: false, auth_type: authType, scopes: [],
   }
-  return <ConsoleShell view="servers" title="MCP 服务" user={user} version="0.2.2" groups={navGroups} items={navById}
+  return <ConsoleShell view="servers" title="MCP 服务" user={user} version="0.2.2" groups={navGroups}
     busy={false} onNavigate={noop} onSearch={noop} onRefresh={noop} onLogout={noop}>内容</ConsoleShell>
 }
 

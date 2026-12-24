@@ -29,7 +29,8 @@ from lingshu_gate.domain.oauth_management import (
     MANAGEMENT_READ_TOOLS, MANAGEMENT_TOOL_IDS, management_resource, management_tool_snapshot,
     management_tool_server, management_tool_permissions, HTTP_MANAGEMENT_TOOL_IDS, CREDENTIAL_MANAGEMENT_TOOL_IDS,
 )
-from lingshu_gate.invocation_payloads import snapshot
+from lingshu_gate.invocation_payloads import InvocationRedaction
+from lingshu_gate.redaction import SENSITIVE_KEY_PATTERN
 from lingshu_gate.retention_store import RetentionStore
 from lingshu_gate.mcp_runtime import McpRuntimeManager
 from lingshu_gate.mcp_authorization_policy import ensure_server_identity, server_binding, tool_snapshot
@@ -125,7 +126,6 @@ WRITE_PATTERNS = {
     "deploy",
 }
 DESTRUCTIVE_PATTERNS = {"delete", "remove", "drop", "destroy", "clear", "revoke", "disable", "stop"}
-SENSITIVE_KEY_PATTERN = re.compile(r"(password|secret|token|credential|authorization|cookie|api[_-]?key)", re.I)
 
 CONTROL_PERMISSIONS = (
     ("console.view", "查看控制台", "登录并查看基础控制台"),
@@ -134,6 +134,7 @@ CONTROL_PERMISSIONS = (
     ("grants.manage", "管理资源授权", "维护用户和角色的 MCP 授权"),
     ("classifications.manage", "管理工具分类", "分析、确认并发布 Tool 读写分类"),
     ("credentials.manage.self", "管理个人凭据", "维护自己的 Gate API Token 与下游 MCP 凭据"),
+    ("skills.manage.self", "管理个人 Skills", "上传、查看、发布和停用本人的 Skill 版本"),
     ("credentials.manage.system", "管理共享服务凭据", "维护共享 MCP 服务秘密，仅默认管理员拥有"),
     ("credentials.manage.all", "管理全部凭据", "查看并吊销全部用户 API Token，不读取用户下游秘密"),
     ("retention.manage", "管理保留策略", "管理日志、事件与调用记录保留和内容记录策略"),
@@ -159,6 +160,7 @@ ROLE_PERMISSION_MAP = {
     "operator": {
         "console.view",
         "credentials.manage.self",
+        "skills.manage.self",
         "audit.read",
         "tools.read",
         "tools.invoke",
@@ -1977,7 +1979,7 @@ class AccessControlStore:
         recorded_input: dict[str, Any] | None = None
         sensitive_inputs = _sensitive_payload_fields(definition, "sensitive_input_fields")
         sensitive_outputs = _sensitive_payload_fields(definition, "sensitive_output_fields")
-        input_secrets: tuple[str, ...] = ()
+        redaction = InvocationRedaction(sensitive_inputs, sensitive_outputs)
         try:
             with phase("quota"):
                 external_lease = self._acquire_external_invocation(principal)
@@ -1998,7 +2000,7 @@ class AccessControlStore:
             dispatch_attempts += 1
 
         def check_effective_arguments(effective: dict[str, Any]) -> None:
-            nonlocal guard_passed, schema_checked, summary, recorded_input, input_secrets
+            nonlocal guard_passed, schema_checked, summary, recorded_input
             from lingshu_gate.application.schema_validation import validate_arguments
             from lingshu_gate.domain.tool_structure import checked_json_size
             from lingshu_gate.tool_catalog import _same_invocation_principal
@@ -2007,7 +2009,6 @@ class AccessControlStore:
             # earlier attempt's inputs or pretend that attempt never happened.
             guard_passed = False
             recorded_input = None
-            input_secrets = ()
             recorded_outputs.clear()
             summary = {"values_recorded": False}
             # fileRef conversion happens in Runtime before this callback. The
@@ -2050,11 +2051,8 @@ class AccessControlStore:
             if policy.enabled:
                 summary["policy_revision"] = policy.revision
             if record_payload:
-                # Metadata can mark neutral names such as credential.value as
-                # sensitive. Never rely only on the generic key-name pattern.
-                input_secrets = tuple(value for key, value in effective.items()
-                                      if key.lower() in sensitive_inputs and isinstance(value, str) and value)
-                recorded_input = snapshot(effective, sensitive_fields=sensitive_inputs, known_secrets=input_secrets)
+                redaction.prepare(effective)
+                recorded_input = redaction.capture(effective, is_input=True)
 
         started = perf_counter()
         try:
@@ -2101,6 +2099,7 @@ class AccessControlStore:
                             arguments_guard=check_effective_arguments,
                             dispatch_started=mark_dispatch_started,
                             audit_snapshot=recorded_outputs.append if record_payload else None,
+                            audit_redaction=redaction if record_payload else None,
                             retry_read_only=(
                                 allow_read_retry and decision["classification_status"] == "published"
                                 and decision["required_access"] == "read"
@@ -2206,9 +2205,8 @@ class AccessControlStore:
             duration_ms=duration_ms,
             payload=summary,
             recorded_input=recorded_input,
-            recorded_output=(recorded_outputs[0] if recorded_outputs else snapshot(
+            recorded_output=(recorded_outputs[0] if recorded_outputs else redaction.capture(
                 {"ok": response.ok, "output": response.output, "error": response.error},
-                sensitive_fields=sensitive_outputs, known_secrets=input_secrets,
             )) if recorded_input is not None else None,
         )
         return response

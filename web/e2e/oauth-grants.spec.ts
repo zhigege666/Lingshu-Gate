@@ -68,7 +68,7 @@ async function setup(page: Page, locale: Locale, records: OAuthGrant[], theme = 
   await page.goto("/console/#/myConnections")
   // My connections now presents one authorization list with a visible type filter.
   await authorizationPage(page).getByRole("radiogroup", { name: locale === "zh-CN" ? "授权方式" : "Authorization type", exact: true }).getByRole("radio", { name: "Gate OAuth", exact: true }).check()
-  await expect(authorizationPage(page).getByRole("heading", { name: locale === "zh-CN" ? "我的授权" : "My authorizations", exact: true })).toBeVisible()
+  await expect(authorizationPage(page).getByRole("heading", { name: locale === "zh-CN" ? "客户端授权" : "Client authorizations", exact: true })).toBeVisible()
   await expect(authorizationPage(page).locator(".authorization-toolbar")).toBeVisible()
   return model
 }

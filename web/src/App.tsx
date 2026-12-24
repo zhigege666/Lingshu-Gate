@@ -62,6 +62,7 @@ const PersonalTokensPage = lazy(() => import("@/pages/my-authorizations-page").t
 const RuntimeCachePage = lazy(() => import("@/pages/runtime-cache-page").then((module) => ({ default: module.RuntimeCachePage })))
 const ServersPage = lazy(() => import("@/pages/servers-page").then((module) => ({ default: module.ServersPage })))
 const ToolsPage = lazy(() => import("@/pages/tools-page").then((module) => ({ default: module.ToolsPage })))
+const SkillLibraryPage = lazy(() => import("@/pages/skill-library-page").then((module) => ({ default: module.SkillLibraryPage })))
 const ToolClassificationsPage = lazy(() => import("@/pages/tool-classifications-page").then((module) => ({ default: module.ToolClassificationsPage })))
 const UploadsPage = lazy(() => import("@/pages/uploads-page").then((module) => ({ default: module.UploadsPage })))
 const SystemSettingsPage = lazy(() => import("@/pages/system-settings-page").then((module) => ({ default: module.SystemSettingsPage })))
@@ -403,14 +404,14 @@ export default function App() {
   }
   async function runDiagnostics() { if (busy) return; setBusy(true); setError(null); setDiagnosticsLoadError(null); try { setDiagnostics(await api.runDiagnostics()); setMessage(locale === "zh-CN" ? "诊断检查已完成" : "Diagnostics completed") } catch (err) { const msg = err instanceof Error ? err.message : String(err); setDiagnosticsLoadError(msg); setError(msg) } finally { setBusy(false) } }
 
-  const { nav, navById, navGroups, canAccessView } = useConsoleNavigation({
+  const { navById, navGroups, canAccessView } = useConsoleNavigation({
     locale,
     t,
     can,
     authenticated: user.auth_type !== "disabled",
     adminSession: user.auth_type === "session" && (user.role === "admin" || user.roles?.includes("admin")),
   })
-  const currentNavItem = nav.find((item) => item.id === view)
+  const currentNavItem = navById[view]
   const currentTitle = currentNavItem?.label || "Lingshu Gate"
   const viewAllowed = canAccessView(currentNavItem)
   const allowedRecentViews = recentViews.filter((id) => id !== view && canAccessView(navById[id]))
@@ -420,7 +421,7 @@ export default function App() {
     <PageRefreshContext.Provider value={registerPageRefresh}>
     <ConsoleShell
       view={view} title={currentTitle} user={user} version={gateVersionText(runtimeVersion, locale)}
-      groups={navGroups} items={navById} busy={busy || routeLoading || pageBusy || view === "dashboard" && dashboardBusy}
+      groups={navGroups} busy={busy || routeLoading || pageBusy || view === "dashboard" && dashboardBusy}
       onNavigate={navigate} onSearch={() => setCommandOpen(true)}
       onRefresh={() => void refreshCurrentPage()} onLogout={async () => { if (await requestLeave()) void logout() }}
     >
@@ -448,6 +449,7 @@ export default function App() {
             {view === "accessRoles" && <AccessRolesPage locale={locale} t={t} />}
             {view === "accessGrants" && <AccessGrantsPage locale={locale} t={t} />}
             {view === "toolClassifications" && <ToolClassificationsPage locale={locale} t={t} />}
+            {view === "skills" && <SkillLibraryPage key={user.id} locale={locale} t={t} onAuthorize={user.auth_type === "session" && can("credentials.manage.self") && can("tools.read") ? () => void navigate("myConnections") : undefined} />}
             {view === "personalTokens" && <PersonalTokensPage initialKind="api" locale={locale} t={t} />}
             {view === "downstreamCredentials" && <DownstreamCredentialsPage locale={locale} t={t} />}
             {view === "invocationAudit" && <InvocationAuditPage locale={locale} t={t} canReadPayload={can("audit.payload.read")} />}
@@ -485,15 +487,12 @@ export default function App() {
             <CommandItem value="openapi docs" onSelect={() => { setCommandOpen(false); window.open("/docs", "_blank", "noreferrer") }}><Braces /><HighlightText text={t("openApi")} query={commandQuery} /></CommandItem>
           </CommandGroup>
           {navGroups.map((group) => (
-            <CommandGroup key={group.title} heading={group.title}>
-              {group.items.map((id) => {
-                const item = navById[id]
-                return (
-                  <CommandItem key={id} value={`${item.label} ${id}`} onSelect={() => { navigate(id); setCommandOpen(false) }}>
-                    <item.icon className="size-4" /><HighlightText text={item.label} query={commandQuery} />
-                  </CommandItem>
-                )
-              })}
+            <CommandGroup key={group.section} heading={group.title}>
+              {group.entries.flatMap(entry => entry.pages).map(item => (
+                <CommandItem key={item.id} value={`${item.label} ${item.id}`} keywords={item.keywords} onSelect={() => { navigate(item.id); setCommandOpen(false) }}>
+                  <item.icon className="size-4" /><HighlightText text={item.label} query={commandQuery} />
+                </CommandItem>
+              ))}
             </CommandGroup>
           ))}
         </CommandList>

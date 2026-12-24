@@ -168,7 +168,7 @@ docker compose --env-file .env.quickstart -f compose.quickstart.yaml -f examples
 
 用原命令重启 demo，必要时在 Gate 重新连接已保存服务。再次 search/describe，用当前读合同调用。定义未变时保留已发布审核，demo 内存便签与计数重置；定义改变需要重新审核、发布后才能使用。
 
-最后在 **My authorizations / 我的授权** 撤销 viewer 令牌，用相同 bearer 重试，必须认证失败；明确失效的 bearer 不会回退到 Console cookie。终端用 `unset GATE_TOKEN` 清理凭据，`unset -f gate_request` 移除函数。PowerShell 使用 `$GateToken = $null; $SecureToken.Dispose(); Remove-Variable GateToken, SecureToken; Remove-Item Function:\Invoke-GateRequest`。
+最后在 **Client authorizations / 客户端授权** 撤销 viewer 令牌，用相同 bearer 重试，必须认证失败；明确失效的 bearer 不会回退到 Console cookie。终端用 `unset GATE_TOKEN` 清理凭据，`unset -f gate_request` 移除函数。PowerShell 使用 `$GateToken = $null; $SecureToken.Dispose(); Remove-Variable GateToken, SecureToken; Remove-Item Function:\Invoke-GateRequest`。
 
 ## 排查
 

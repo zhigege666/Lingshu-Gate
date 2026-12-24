@@ -41,7 +41,8 @@ This documentation describes the current Gate product boundary. English is autho
 | [Browser regression](browser-regression.md) | Isolated real-backend Playwright, synthetic large lists, scenario IDs and evidence boundaries |
 | [External OAuth resource access](external-connections.md) | Default-disabled JWT verification, trust configuration, personal delegations and integration boundaries |
 | [Built-in OAuth authorization](builtin-oauth.md) | Existing Gate users, static clients, consent, refresh/revoke and public proxy allowlist |
-| [My authorizations](my-authorizations.md) | Unified personal credentials, continuous MCP scope, editable quotas and safety/support boundaries |
+| [Client authorizations](my-authorizations.md) | Unified personal credentials, continuous MCP scope, editable quotas and safety/support boundaries |
+| [Personal cloud skills](skills.md) | Upload a package, review versions and grant clients read access |
 | [OAuth Console density](oauth-console-density.md) | Development scope-editor and configured-management layout, unchanged authorization and synthetic evidence |
 | [Release artifacts](releases.md) | Platform archives, checksums, SBOM, build metadata, offline images, and publishing rules |
 | [0.4.0 validation record](release-validation.md) | Executed checks, synthetic screenshots and remaining acceptance gaps |

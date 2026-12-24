@@ -3,6 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Alert, Button, Dropdown, Input, Table, Tag } from "antd"
 import { api, type PersonalToken } from "@/api/client"
 import { useConfirm } from "@/components/confirm-dialog"
+import { useAuth } from "@/components/auth-gate"
+import { SkillGrantDialog } from "@/features/skills/grant-dialog"
+import { hasSkillReadScope } from "@/features/skills/skill-grants"
 import { FormDialog } from "@/components/form-dialog"
 import { PageHeader } from "@/components/page-shell"
 import { PageRefreshContext, usePageRefresh } from "@/components/page-refresh"
@@ -12,17 +15,21 @@ import { McpClientSettingsDialog } from "@/features/mcp-client-settings-dialog"
 import { TokenScopeSummary } from "@/pages/personal-tokens-page"
 import { BuiltinOAuthGrants, type OAuthGrantAction } from "@/pages/oauth-grants"
 import { ExternalIdentityGrants } from "@/pages/external-connections-page"
-import { oauthRequest, oauthError, type OAuthGrant } from "@/features/external-connections/oauth-api"
-import { externalRequest, externalError } from "@/features/external-connections/api"
+import { oauthError, type OAuthGrant } from "@/features/external-connections/oauth-api"
+import { externalError } from "@/features/external-connections/api"
 import type { Grant, GrantList } from "@/features/external-connections/model"
 import { TokenAuthorizationDialog } from "@/features/external-connections/token-authorization-dialog"
 import { DiscoveryModeDialog, discoveryLabel } from "@/features/external-connections/discovery-mode-dialog"
 import { formatDateTime } from "@/lib/utils"
 import type { Locale, TFunction } from "@/i18n"
-import { authorizationRows, type AuthorizationRow, type Kind } from "@/features/external-connections/my-authorizations-model"
+import { authorizationKindLabel, authorizationRows, matchesAuthorizationStatus, readAuthorizationSources, skillAccessStatusLabel, type AuthorizationRow, type Kind } from "@/features/external-connections/my-authorizations-model"
 import "@/features/external-connections/authorization-editor.css"
 
 export function MyAuthorizationsPage({ locale, t, initialKind = "all" }: { locale: Locale; t: TFunction; initialKind?: Kind | "all" }) {
+  const { user } = useAuth()
+  const canAssignSkills = user.auth_type === "session" && (user.permissions.includes("*")
+    || (user.permissions.includes("credentials.manage.self") && user.permissions.includes("skills.manage.self") && user.permissions.includes("tools.read")))
+  const [skillTarget, setSkillTarget] = useState<AuthorizationRow | null>(null)
   const zh = locale === "zh-CN"
   const workspace = useRemainingViewport()
   const [tokens, setTokens] = useState<PersonalToken[]>([]), [builtin, setBuiltin] = useState<OAuthGrant[]>([]), [external, setExternal] = useState<Grant[]>([])
@@ -40,11 +47,11 @@ export function MyAuthorizationsPage({ locale, t, initialKind = "all" }: { local
   const discoveryReturnScope = useRef<HTMLElement | null>(null)
   const generation = useRef(0), serial = useRef(0), revoking = useRef(false)
   const { confirm, confirmDialog } = useConfirm(t)
-  const kindLabel = (value: Kind) => ({ api: zh ? "API 令牌" : "API token", builtin: "Gate OAuth", external: zh ? "外部 OAuth" : "External OAuth" })[value]
+  const kindLabel = (value: Kind) => authorizationKindLabel(value, zh)
   const stateLabel = (value: string) => ({ active: zh ? "有效" : "Active", revoked: zh ? "已撤销" : "Revoked", expired: zh ? "已过期" : "Expired", disabled: zh ? "已关闭" : "Disabled" })[value] || value
   const load = useCallback(async () => {
     const current = ++generation.current; setBusy(true)
-    const results = await Promise.allSettled([api.personalTokens(), oauthRequest<{ grants: OAuthGrant[] }>("/v1/auth/oauth/grants"), externalRequest<GrantList>("/v1/auth/external-grants")])
+    const results = await readAuthorizationSources()
     if (current !== generation.current) return
     const nextErrors: Partial<Record<Kind, string>> = {}
     if (results[0].status === "fulfilled") setTokens(results[0].value.tokens); else nextErrors.api = String(results[0].reason)
@@ -65,9 +72,9 @@ export function MyAuthorizationsPage({ locale, t, initialKind = "all" }: { local
   useEffect(() => {
     if (!busy && !discoveryTarget && discoveryFocusPending.current) restoreDiscoveryFocus()
   }, [busy, discoveryTarget, restoreDiscoveryFocus])
-  usePageRefresh(load, busy || Boolean(tokenTarget) || creating || Boolean(details) || Boolean(discoveryTarget) || guide || externalModalOpen)
+  usePageRefresh(load, busy || Boolean(tokenTarget) || creating || Boolean(details) || Boolean(discoveryTarget) || Boolean(skillTarget) || guide || externalModalOpen)
   const rows = useMemo(() => authorizationRows(tokens, builtin, external, zh), [tokens, builtin, external, zh])
-  const filtered = rows.filter(row => (kind === "all" || row.kind === kind) && (state === "all" || row.status === state) && (purpose === "all" || row.purpose === purpose) && `${row.name} ${row.id} ${row.identifier}`.toLowerCase().includes(query.trim().toLowerCase()))
+  const filtered = rows.filter(row => (kind === "all" || row.kind === kind) && matchesAuthorizationStatus(row, state) && (purpose === "all" || row.purpose === purpose) && `${row.name} ${row.id} ${row.identifier}`.toLowerCase().includes(query.trim().toLowerCase()))
   const paging = useListPage(filtered, JSON.stringify([kind, state, purpose, query]), 15)
   useEffect(() => {
     const body = workspace.current?.querySelector<HTMLElement>(".ant-table-body")
@@ -99,7 +106,7 @@ export function MyAuthorizationsPage({ locale, t, initialKind = "all" }: { local
     })()
   }
   return <div className="my-authorizations-page" ref={workspace} data-authorization-page>
-    <PageHeader title={zh ? "我的授权" : "My authorizations"} closeLabel={t("close")} helpLabel={t("pageHelp")} helpContent={<p>{zh ? "API 令牌可否再次回显取决于系统设置与创建时间；OAuth 从客户端发起。本地和远程 MCP 在同一处授权。跟随账号的旧令牌仅可访问本地 MCP，使用远程服务需改为独立范围。持续授权在当前权限及 OAuth scope 内纳入后续已发布工具。" : "API token recovery depends on system settings and creation time. Start OAuth from the client. Local and remote MCPs share this editor. Older account-based tokens only cover local MCPs. Switch to independent scope to grant remote access. Continuous authorization includes future published tools within account permissions and OAuth scopes."}</p>} actions={<><McpClientSettingsDialog locale={locale} t={t} /><Dropdown menu={{ items: [{ key: "api", label: zh ? "创建 API 令牌" : "Create API token" }, { key: "oauth", label: zh ? "OAuth 接入说明" : "OAuth connection guide" }, { key: "external", label: zh ? "配置外部身份授权" : "Configure external authorization", disabled: Boolean(errors.external) }], onClick: ({ key }) => { if (key === "api") setCreating(true); else if (key === "oauth") setGuide(true); else setExternalAction({ action: "edit", nonce: ++serial.current }) } }}><Button ref={createTrigger} type="primary" data-authorization-create disabled={busy}>{zh ? "新增授权" : "New authorization"}</Button></Dropdown></>} />
+    <PageHeader title={zh ? "客户端授权" : "Client authorizations"} closeLabel={t("close")} helpLabel={t("pageHelp")} helpContent={<p>{zh ? "API 令牌可否再次回显取决于系统设置与创建时间；OAuth 从客户端发起。本地和远程 MCP 在同一处授权。跟随账号的旧令牌仅可访问本地 MCP，使用远程服务需改为独立范围。持续授权在当前权限及 OAuth scope 内纳入后续已发布工具。" : "API token recovery depends on system settings and creation time. Start OAuth from the client. Local and remote MCPs share this editor. Older account-based tokens only cover local MCPs. Switch to independent scope to grant remote access. Continuous authorization includes future published tools within account permissions and OAuth scopes."}</p>} actions={<><McpClientSettingsDialog locale={locale} t={t} /><Dropdown menu={{ items: [{ key: "api", label: zh ? "创建 API 令牌" : "Create API token" }, { key: "oauth", label: zh ? "OAuth 接入说明" : "OAuth connection guide" }, { key: "external", label: zh ? "配置外部身份授权" : "Configure external authorization", disabled: Boolean(errors.external) }], onClick: ({ key }) => { if (key === "api") setCreating(true); else if (key === "oauth") setGuide(true); else setExternalAction({ action: "edit", nonce: ++serial.current }) } }}><Button ref={createTrigger} type="primary" data-authorization-create disabled={busy}>{zh ? "新增授权" : "New authorization"}</Button></Dropdown></>} />
     {actionError && <Alert type="error" showIcon closable title={actionError} onClose={() => setActionError(null)} />}
     {Object.entries(errors).map(([source, message]) => <Alert key={source} type="error" title={`${kindLabel(source as Kind)} ${zh ? "读取失败" : "load failed"}`} description={message} action={<Button data-authorization-retry disabled={busy} onClick={() => void load()}>{t("retry")}</Button>} />)}
     <div className="authorization-toolbar">
@@ -118,8 +125,12 @@ export function MyAuthorizationsPage({ locale, t, initialKind = "all" }: { local
         const mode = "tool_discovery_mode" in row.source && row.source.tool_discovery_mode === "direct" ? "direct" : "on_demand"
         return row.purpose === "management" ? zh ? "固定管理工具" : "Fixed management tools" : <Button type="link" disabled={busy || row.status !== "active" || Boolean(errors[row.kind])} onClick={event => { discoveryTrigger.current = event.currentTarget; discoveryReturnScope.current = event.currentTarget.closest<HTMLElement>('[data-authorization-page]'); discoveryFocusPending.current = false; setDiscoveryTarget(row) }}>{discoveryLabel(mode, zh)}</Button>
       } },
+      ...(canAssignSkills ? [{ title: "Skills", render: (_: unknown, row: AuthorizationRow) => row.purpose === "business"
+        ? <Button type="link" disabled={busy || !hasSkillReadScope(row) || Boolean(errors[row.kind])} onClick={() => setSkillTarget(row)}>{zh ? "选择 Skills" : "Select skills"}</Button> : "—" }] : []),
       { title: zh ? "调用配额" : "Call limits", render: (_, row) => row.rate === null ? zh ? "未设置" : "Not set" : <>{row.rate} / min<div>{zh ? "并发" : "Concurrent"} {row.concurrency ?? "—"}</div></> },
-      { title: t("status"), render: (_, row) => <Tag color={row.status === "active" ? "green" : undefined}>{stateLabel(row.status)}</Tag> },
+      { title: t("status"), render: (_, row) => row.status === "skills_active"
+        ? <Tag color="warning" className="whitespace-normal">{skillAccessStatusLabel(zh)}</Tag>
+        : <Tag color={row.status === "active" ? "green" : undefined}>{stateLabel(row.status)}</Tag> },
       { title: zh ? "有效期" : "Expires at", render: (_, row) => row.expiry ? formatDateTime(row.expiry) : zh ? "永久有效" : "Never" },
       { title: t("actions"), width: 250, render: (_, row) => <div className="flex flex-wrap gap-2"><Button size="small" disabled={busy} onClick={() => act(row, "view")}>{zh ? "详情" : "Details"}</Button>{(row.kind === "external" ? row.status !== "revoked" : row.status === "active") && <><Button size="small" disabled={busy || Boolean(errors[row.kind])} onClick={() => act(row, "edit")}>{zh ? "调整授权" : "Adjust"}</Button><Button size="small" danger disabled={busy || Boolean(errors[row.kind])} onClick={() => act(row, "revoke")}>{zh ? "撤销" : "Revoke"}</Button></>}</div> },
     ]} />
@@ -134,6 +145,7 @@ export function MyAuthorizationsPage({ locale, t, initialKind = "all" }: { local
       const target = createTrigger.current
       if (target?.isConnected && !target.disabled) { event.preventDefault(); target.focus() }
     }} footer={<Button onClick={() => setGuide(false)}>{t("close")}</Button>}><p>{zh ? "在 MCP 客户端添加 Gate 的 MCP 接入地址，选择 OAuth 并在浏览器中完成本人授权。" : "Add the Gate MCP endpoint in your MCP client, select OAuth, then complete authorization in your browser."}</p><McpClientSettingsDialog locale={locale} t={t} /></FormDialog>
+    {canAssignSkills && skillTarget && <SkillGrantDialog key={skillTarget.key} locale={locale} t={t} target={skillTarget} onClose={() => setSkillTarget(null)} />}
     {confirmDialog}
   </div>
 }

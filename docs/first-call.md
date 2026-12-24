@@ -168,7 +168,7 @@ For production use `.env` and `compose.yaml`; for source Compose keep its origin
 
 Restart the demo with the original command, then reconnect the saved service in Gate if required. Search/describe again and invoke the current read contract. An unchanged definition preserves its published review; the demo's in-memory note and counter reset. Changed definitions require review/publication before use.
 
-Finally revoke the viewer token in **My authorizations / 我的授权** and repeat a request with the same bearer token. It must fail authentication; supplying a Console cookie does not rescue an explicitly revoked bearer token. Clear the terminal variable with `unset GATE_TOKEN` and remove the helper with `unset -f gate_request`. In PowerShell use `$GateToken = $null; $SecureToken.Dispose(); Remove-Variable GateToken, SecureToken; Remove-Item Function:\Invoke-GateRequest`.
+Finally revoke the viewer token in **Client authorizations / 客户端授权** and repeat a request with the same bearer token. It must fail authentication; supplying a Console cookie does not rescue an explicitly revoked bearer token. Clear the terminal variable with `unset GATE_TOKEN` and remove the helper with `unset -f gate_request`. In PowerShell use `$GateToken = $null; $SecureToken.Dispose(); Remove-Variable GateToken, SecureToken; Remove-Item Function:\Invoke-GateRequest`.
 
 ## If a step fails
 

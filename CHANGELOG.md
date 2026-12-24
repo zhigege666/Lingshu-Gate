@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.17
+
+- Add a private library for scanned `SKILL.md`, folder and ZIP imports. Publish immutable versions and grant read access per business authorization. Both discovery modes on `/mcp` expose `gate_skill_search` and `gate_skill_read` only with a readable assignment. Disabling a skill removes its assignments.
+- Group Console pages under Workspace, Services & administration, and Operations. Rename My authorizations to Client authorizations. Identify the client at confirmation and keep client browsing separate from write tickets.
+- Clear skill assignments when an external grant changes Client ID. Owners can revoke an independently readable skill even when the ordinary tool selection has become invalid. Owner-confirmed live tool changes remain within each token’s OAuth scopes. Refreshing a client cache is separate from OAuth authorization.
+- Mask credential echoes in nested JSON, labelled text and HTML in new invocation records. Limit recorded error and console results and transport logs to diagnostic summaries. Live responses and historical records stay unchanged.
+- Fix unreadable relative symlinks in Windows network artifact exports when the link target uses forward slashes.
+- Add SQLite migration `0028_skills` with no initial assignments. Stop the single Core and back up data, configuration and keys together before upgrading. Use the matching pre-upgrade backup for rollback.
+
 ## 0.5.16
 
 - Add bulk continuous read-only and read-and-write authorization presets on the OAuth consent page with synchronized write-risk feedback, inline mode filters, and clearer selected-tool indicators. Owner-confirmed live tool changes remain within each token's existing OAuth scopes, and client cache refresh remains separate from OAuth authorization.

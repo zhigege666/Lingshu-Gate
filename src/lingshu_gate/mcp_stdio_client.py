@@ -34,7 +34,7 @@ from lingshu_gate.protocol.version import (
     MCP_PROTOCOL_VERSION,
     resolve_downstream_protocol_version,
 )
-from lingshu_gate.redaction import redact_command, redact_text, redact_value
+from lingshu_gate.redaction import redact_command, redact_text, redact_value, rpc_error_code, rpc_log_summary
 from lingshu_gate.runtime_toolchain import resolve_runtime_toolchain
 from lingshu_gate.subprocess_environment import (
     build_docker_subprocess_environment,
@@ -410,8 +410,12 @@ class StdioMcpClient:
             error_code = safe_error.get("code") if isinstance(safe_error, dict) else None
             error_message = safe_error.get("message") if isinstance(safe_error, dict) else None
             negotiating = method == "server/discover" and self.manifest.transport.protocol_version in (None, "auto") and discovery_requires_initialize(error_code, error_message)
-            log_event(logger, logging.INFO if negotiating else logging.ERROR, "gate.mcp.request_error_received", "MCP discovery requires initialization" if negotiating else "MCP request returned error", server_id=self.manifest.id, method=method, request_id=request_id, error=safe_error)
-            self._store_log("info" if negotiating else "error", "MCP discovery requires initialization" if negotiating else "MCP request returned error", "gate.mcp.request_error_received", {"method": method, "request_id": request_id, "error": safe_error})
+            summary = {"method": method, "request_id": request_id,
+                       "error_code": rpc_error_code(error_code, self._redaction_values)}
+            diagnostic = "MCP discovery requires initialization" if negotiating else "MCP request returned error"
+            log_event(logger, logging.INFO if negotiating else logging.ERROR, "gate.mcp.request_error_received",
+                      diagnostic, server_id=self.manifest.id, **summary)
+            self._store_log("info" if negotiating else "error", diagnostic, "gate.mcp.request_error_received", summary)
             raise McpProtocolError(
                 str(safe_error),
                 code=error_code,
@@ -470,7 +474,7 @@ class StdioMcpClient:
             process.stdin.write(encoded + "\n")
             process.stdin.flush()
         if self.settings.mcp_log_payloads and not self._sensitive_payloads:
-            log_event(logger, logging.DEBUG, "gate.mcp.stdio_message_sent", "MCP stdio message sent", server_id=self.manifest.id, payload=redact_value(message, known_secrets=self._redaction_values))
+            log_event(logger, logging.DEBUG, "gate.mcp.stdio_message_sent", "MCP stdio message sent", server_id=self.manifest.id, payload=rpc_log_summary(message))
 
     def _process_exit_error(self, method: str) -> str:
         returncode = self.process.returncode if self.process else None
@@ -502,7 +506,7 @@ class StdioMcpClient:
                 message = json.loads(raw)
             except json.JSONDecodeError:
                 safe_raw = (
-                    redact_text(raw, known_secrets=self._redaction_values, limit=4000)
+                    f"[Invalid MCP stdout: {len(raw)} characters]"
                     if self.settings.mcp_log_payloads and not self._sensitive_payloads
                     else "[MCP stdout payload suppressed]"
                 )
@@ -511,16 +515,15 @@ class StdioMcpClient:
                 log_event(logger, logging.ERROR, "gate.mcp.stdio_invalid_json", "Invalid JSON from MCP stdout", server_id=self.manifest.id, raw=safe_raw)
                 self._store_log("error", "Invalid JSON from MCP stdout", "gate.mcp.stdio_invalid_json", {"stream": "stdout", "raw": safe_raw})
                 continue
-            self.last_stdout.append(
-                "[MCP JSON-RPC payload suppressed]"
-                if not self.settings.mcp_log_payloads or self._sensitive_payloads
-                else redact_text(raw, known_secrets=self._redaction_values, limit=4000)
-            )
-            self.last_stdout = self.last_stdout[-100:]
             if self.settings.mcp_log_payloads and not self._sensitive_payloads:
-                safe_message = redact_value(message, known_secrets=self._redaction_values)
+                # 先生成安全副本，迟到回执与进程退出时的最近输出也走同一条路径。
+                safe_message = rpc_log_summary(message, self._redaction_values)
+                self.last_stdout.append(json.dumps(safe_message))
                 log_event(logger, logging.DEBUG, "gate.mcp.stdio_message_received", "MCP stdio message received", server_id=self.manifest.id, payload=safe_message)
                 self._store_log("debug", "MCP stdout JSON-RPC message", "gate.mcp.stdio_stdout", {"stream": "stdout", "payload": safe_message})
+            else:
+                self.last_stdout.append("[MCP JSON-RPC payload suppressed]")
+            self.last_stdout = self.last_stdout[-100:]
             if isinstance(message, dict) and "id" in message:
                 response_id = message.get("id")
                 delivered = False
@@ -538,7 +541,7 @@ class StdioMcpClient:
                     self._store_log("info", "Late MCP response retained", "gate.mcp.stdio_late_response_retained",
                                     {"response_id": response_id, "connection_generation": generation})
                 elif not delivered:
-                    safe_id = "[suppressed]" if self._sensitive_payloads else response_id
+                    safe_id = response_id if not self._sensitive_payloads and type(response_id) is int else "[suppressed]"
                     log_event(logger, logging.WARNING, "gate.mcp.stdio_unmatched_response", "Received response without pending request", server_id=self.manifest.id, response_id=safe_id)
                     self._store_log("warning", "Received response without pending request", "gate.mcp.stdio_unmatched_response", {"response_id": safe_id})
             else:
@@ -582,7 +585,7 @@ class StdioMcpClient:
             if not raw:
                 continue
             safe_raw = (
-                redact_text(raw, known_secrets=self._redaction_values, limit=4000)
+                f"[MCP stderr: {len(raw)} characters]"
                 if self.settings.mcp_log_payloads and not self._sensitive_payloads
                 else "[MCP stderr payload suppressed]"
             )

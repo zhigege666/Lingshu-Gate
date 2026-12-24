@@ -4,6 +4,10 @@
 
 Lingshu Gate exposes one authenticated Streamable HTTP MCP endpoint at `POST /mcp`. It aggregates reviewed first-party operations and tools discovered from configured downstream servers.
 
+Business authorizations with readable [skill assignments](skills.md) also see `gate_skill_search` and `gate_skill_read` in both discovery modes. The handshake lists authorized skill metadata. Without a readable skill, the original tool list and instructions remain unchanged. Session caches can outlive a grant, so every read rechecks access. The management resource `/mcp/manage` does not distribute skills.
+
+Gate reserves both skill tool names even when no skill is assigned. Before upgrading, check for registered tools whose public names would collide. A collision blocks tool discovery and calls.
+
 Protocol compatibility is a shared Gate platform capability. Client-to-Gate and Gate-to-server connections negotiate independently, using the same transport rules for every configured downstream service.
 
 ## Connection contract

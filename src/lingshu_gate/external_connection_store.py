@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from lingshu_gate.database import SQLiteDatabase
 from lingshu_gate.external_connection import ExternalConnectionConfig
+from lingshu_gate.observability_store import ObservabilityStore
 from lingshu_gate.persistence.migrations import Migration, MigrationRunner, execute_sql_script
 
 
@@ -113,8 +114,9 @@ class ExternalConnectionStore:
         return self.get_grant(user_id, grant_id)
 
     def update_grant(self, user_id: str, grant_id: str, payload: dict[str, Any],
-                     expected_revision: int) -> dict[str, Any]:
-        with self.database.connect() as connection:
+                     expected_revision: int, *, events: ObservabilityStore | None = None) -> dict[str, Any]:
+        audit = events or ObservabilityStore(self.database)
+        with self.database.session() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute("SELECT * FROM user_external_grant_drafts WHERE id=? AND user_id=?",
                                      (grant_id, user_id)).fetchone()
@@ -128,6 +130,17 @@ class ExternalConnectionStore:
             connection.execute("""UPDATE user_external_grant_drafts SET payload_json=?, revision=revision+1,
                 updated_at=? WHERE id=? AND user_id=?""",
                                (json.dumps(payload), datetime.now(timezone.utc).isoformat(), grant_id, user_id))
+            # 授权记录 ID 在编辑时不变，换客户端必须在同一事务内撤销原客户端的 Skill 选择。
+            if json.loads(row["payload_json"])["client_id"] != payload["client_id"]:
+                removed = connection.execute(
+                    "DELETE FROM skill_grants WHERE kind='external' AND authorization_id=?", (grant_id,))
+                if removed.rowcount:
+                    audit.emit_event("gate.skills.grants_updated", source="skills", subject_type="external",
+                                     subject_id=grant_id, payload={"actor_id": user_id, "skill_ids": [],
+                                                                  "reason": "client_id_changed"},
+                                     connection=connection)
+            audit.emit_event("gate.external.grant_updated", source="external_connections", subject_type="external_draft",
+                             subject_id=grant_id, payload={"actor_id": user_id}, connection=connection)
         return self.get_grant(user_id, grant_id)
 
     def revoke_grant(self, user_id: str, grant_id: str) -> dict[str, Any]:
@@ -248,3 +261,15 @@ class ExternalConnectionStore:
         issuers = set(self.configuration().trusted_issuers)
         return any(link["enabled"] and link["user_id"] == user_id and link["issuer"] in issuers
                    for link in self.list_subject_links())
+
+    def activation_errors(self, user_id: str, client_id: str) -> list[str]:
+        """客户端列表与 Skill 确认共用外部接入和身份关联条件。"""
+        config = self.configuration()
+        errors = list(config.validation_errors())
+        if not config.enabled:
+            errors.append("external_connection_disabled")
+        if client_id not in config.client_allowlist:
+            errors.append("client_not_allowed")
+        if not self.has_active_subject(user_id):
+            errors.append("subject_link_required")
+        return errors

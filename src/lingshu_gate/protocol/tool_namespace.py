@@ -12,10 +12,11 @@ MAX_TOOL_NAME_LENGTH = 128
 INVALID_TOOL_NAME = re.compile(r"[^A-Za-z0-9_-]")
 SYSTEM_DEBUG_TOOL_ID = "gate_system_debug"
 SYSTEM_DEBUG_TOOL_NAME = "gate_system_debug"
+SKILL_TOOL_NAMES = ("gate_skill_search", "gate_skill_read")
 
 
 def reserved_preference_name(name: str) -> bool:
-    return name == "gate_result_read" or name.startswith("gate_pinned_")
+    return name in SKILL_TOOL_NAMES or name == "gate_result_read" or name.startswith("gate_pinned_")
 
 
 class ToolNamespaceCollisionError(ValueError):

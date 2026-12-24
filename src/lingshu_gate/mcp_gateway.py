@@ -23,12 +23,14 @@ from lingshu_gate.protocol.capabilities import GatewayCapabilityPolicy
 from lingshu_gate.protocol.version import GATEWAY_HANDSHAKE_VERSIONS, MCP_PROTOCOL_VERSION
 from lingshu_gate.protocol.sdk_adapter import OfficialSdkTypesAdapter
 from lingshu_gate.protocol.tool_namespace import (
+    SKILL_TOOL_NAMES,
     ToolNamespace,
     ToolNamespaceCollisionError,
 )
 from lingshu_gate.registry import ToolExecutionError, ToolNotFoundError, ToolRegistry
 from lingshu_gate.tool_catalog import CATALOG_TOOL_NAMES, ToolCatalog, catalog_tools
 from lingshu_gate.pinned_tools import project_pins
+from lingshu_gate.skill_mcp import authorized_catalog, call_skill, skill_instructions, skill_tools
 from lingshu_gate.result_budget import RESULT_TOOL, ResultCache, ResultRead, ResultTarget, result_read_tool
 from lingshu_gate.transports.http import (
     HttpProtocolContext,
@@ -172,6 +174,37 @@ def register_mcp_gateway_route(
         preferences: dict[str, Any] = saved_preferences(principal) if authorization else {"tool_discovery_mode": mode, "pinned_tools": [], "result_budget": {"enabled": False}}
         budget_enabled = bool(authorization and preferences["result_budget"]["enabled"])
         call_params = message.get("params")
+        skills: list[dict[str, Any]] = []
+        if authorization and method in {"initialize", "server/discover", "tools/list"}:
+            skills = await run_in_threadpool(authorized_catalog, access_store, principal)
+        if (path == "/mcp" and method == "tools/call" and isinstance(call_params, dict)
+                and call_params.get("name") in SKILL_TOOL_NAMES):
+            arguments = call_params.get("arguments", {})
+            if not authorization or not isinstance(arguments, dict):
+                return _tool_error(request_id, "Skill unavailable", settings, protocol_context=protocol_context,
+                                   structured_content={"error": {"code": "skill_unavailable"}})
+            try:
+                if mode == "on_demand" and catalog is not None:
+                    catalog.check_namespace()
+                else:
+                    ToolNamespace(registry.list_definitions())
+                # 请求进入线程池后重读凭据，避免用初始化阶段的可见性代替当前授权。
+                def invoke_skill() -> dict[str, Any]:
+                    actor = require_current_mode(request)
+                    budget = saved_preferences(actor)["result_budget"]
+                    return call_skill(access_store, actor, call_params["name"], arguments,
+                                      request_correlation(request), budget["max_characters"] if budget["enabled"] else 32768)
+
+                output = await run_in_threadpool(invoke_skill)
+                result = OfficialSdkTypesAdapter.call_tool(_normalize_tool_result(output), server_name=SERVER_NAME,
+                    server_version=settings.version, protocol_version=protocol_context.protocol_version)
+                return _result_response(request_id, result, settings, protocol_version=protocol_context.protocol_version)
+            except ToolNamespaceCollisionError as exc:
+                return _namespace_collision_response(request_id, exc, settings, protocol_context, disclose_name=False)
+            except (ToolExecutionError, AccessDeniedError) as exc:
+                code = exc.code if isinstance(exc, ToolExecutionError) else "skill_access_denied"
+                return _tool_error(request_id, code, settings, structured_content={"error": {"code": code}},
+                                   protocol_context=protocol_context)
         if method == "tools/call" and isinstance(call_params, dict) and call_params.get("name") == RESULT_TOOL and path == "/mcp":
             try:
                 if not budget_enabled:
@@ -201,6 +234,8 @@ def register_mcp_gateway_route(
                 if method == "tools/list":
                     pins = await run_in_threadpool(project_pins, catalog, principal, preferences)
                     tools = [*catalog_tools(), *(pin.payload for pin in pins), *([result_read_tool()] if budget_enabled else [])]
+                    if skills:
+                        tools.extend(skill_tools())
                     result = OfficialSdkTypesAdapter.list_tools(tools, server_name=SERVER_NAME,
                         server_version=settings.version, protocol_version=protocol_context.protocol_version)
                     return _result_response(request_id, result, settings, protocol_version=protocol_context.protocol_version)
@@ -262,7 +297,7 @@ def register_mcp_gateway_route(
                         protocol_version=protocol_context.protocol_version,
                         server_name=SERVER_NAME,
                         server_version=settings.version,
-                        instructions=GATEWAY_INSTRUCTIONS,
+                        instructions=skill_instructions(skills, GATEWAY_INSTRUCTIONS),
                         client_capabilities=protocol_context.client_capabilities,
                     ),
                     settings,
@@ -280,7 +315,7 @@ def register_mcp_gateway_route(
                     capability_policy,
                     server_name=SERVER_NAME,
                     server_version=settings.version,
-                    instructions=GATEWAY_INSTRUCTIONS,
+                    instructions=skill_instructions(skills, GATEWAY_INSTRUCTIONS),
                     client_capabilities=protocol_context.client_capabilities,
                 ),
                 settings,
@@ -296,6 +331,8 @@ def register_mcp_gateway_route(
                     [entry.definition for entry in namespace.entries],
                 )
                 tools = [item[1] for item in _gateway_tools(registry, definitions, namespace=namespace)]
+                if skills:
+                    tools.extend(skill_tools())
                 if budget_enabled:
                     tools.append(result_read_tool())
             except ToolNamespaceCollisionError as exc:

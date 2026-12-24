@@ -12,11 +12,17 @@ Responses contain safe `audit` metadata, `recording_mode`, and `input`/`output` 
 
 ## Recording boundary
 
+The built-in [skill tools](skills.md) record only call decisions and metadata, even in `redacted` mode. Their audit entries omit file contents. The uploaded versions themselves remain in the library database.
+
 Inputs are snapshotted before downstream credential injection and before dispatch can mutate the argument object. Denied calls and missing-credential calls store metadata only, with `not_invoked` content status. Each input and output envelope is independently limited to 32 KiB of JSON (at most 64 KiB combined), 12 nested levels and 1,000 visited value nodes. Truncation and serialization limits are explicit; unsupported objects are not converted with `repr` or arbitrary serialization hooks.
 
 Sensitive field names, bearer strings, authorization headers and cookie lines are redacted. The runtime additionally redacts known shared and personal credential values from the already resolved client or the same personal credential resolution before persisting an output or error, including unlabelled echoes. No second credential lookup or full secret-store enumeration is performed. This audit handling does not change the caller's actual tool response. Values stay local to the invocation; the audit callback receives only the bounded redacted snapshot. Metadata-only mode does not capture content.
 
-Redaction cannot reliably identify arbitrary business secrets in innocuously named fields. Keep metadata-only mode unless the intended tools and data are suitable for content recording; review organizational data handling before enabling it. The payload store is not a replacement for credential storage.
+Gate checks nested objects, arrays and JSON inside text blocks. It recognizes declared sensitive fields, common credential keys and explicit labels such as `password=` and `口令：` in plain text or HTML. It uses those values to mask exact echoes in the same invocation, including echoes that appear before the sensitive field in a response. The scan has limits on depth, nodes, text size and the number of candidate values. If it cannot safely finish, the affected snapshot reports `truncated` with reason `redaction_limit`. Dispatch and the live response continue unchanged.
+
+JSON-RPC failures retain the exception type and a reserved protocol error number when available. For downstream MCP results with `isError: true` and tools named `console` or ending in `_console` (case-insensitive), the recorded output contains a summary, including the content count when available. Raw diagnostics can contain unlabelled values. Transport debug logs also use protocol summaries for JSON-RPC messages and lengths for unstructured process output, including late responses and recent exit diagnostics.
+
+Redaction cannot reliably identify arbitrary business secrets in innocuously named fields. Keep metadata-only mode unless the intended tools and data are suitable for content recording. Client histories and downstream storage have separate policies. No historical records are rewritten.
 
 ## Lifetime and deployment
 
@@ -26,4 +32,4 @@ SQLite remains a single-writer, single-Core deployment. In-memory invocation lim
 
 ## Evidence
 
-`tests/test_invocation_payloads.py` covers scalar fidelity, byte/depth/node limits, cycles, real HTTP owner and capability boundaries, disabled users and revoked permissions in existing sessions, denied calls with zero dispatch, pre-dispatch snapshots, redacted errors, and known personal credential echoes. The downstream echo transport is synthetic; these tests do not verify real external OAuth provider or tunnel connectivity.
+`tests/test_invocation_payloads.py` covers snapshot limits, caller authorization, pre-dispatch capture and stored echoes. `tests/test_mcp_recording_privacy.py` checks nested JSON, synthetic HTML, errors, debug logs and unchanged live responses with in-memory transports. These tests do not verify a deployed instance, external OAuth providers or tunnel connectivity.

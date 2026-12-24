@@ -13,6 +13,8 @@ from lingshu_gate.external_jwt import ExternalJwtVerifier
 from lingshu_gate.oauth_server import OAuthServer
 from lingshu_gate.oauth_store import OAuthStore
 from lingshu_gate.interfaces.control_api.oauth_routes import register_oauth_routes
+from lingshu_gate.application.skills import SkillLibrary
+from lingshu_gate.interfaces.control_api.personal_library_routes import register_personal_library_routes
 from lingshu_gate.transports.oauth import McpOAuthDiscoveryBoundary, OAuthProtectedResourceMetadata
 from lingshu_gate.interfaces.control_api.external_connection_routes import register_external_connection_routes
 from lingshu_gate.access_control import AccessControlStore
@@ -500,6 +502,7 @@ def create_app() -> FastAPI:
         require_authenticated=require_authenticated,
     )
     register_catalog_routes(app, catalog=tool_catalog, require_authenticated=require_authenticated)
+    register_personal_library_routes(app, auth_store, access_store, SkillLibrary(database, observability_store))
     register_mcp_config_routes(
         app,
         settings=settings,

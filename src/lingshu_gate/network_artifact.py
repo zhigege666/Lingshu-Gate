@@ -69,7 +69,8 @@ def export_network_artifact(source: Path, target: Path, *, ignored: set[str], fo
         if stat.S_ISLNK(info.st_mode):
             link = os.readlink(path)
             resolved = _resolve_link(root, path, link, ignored)
-            output.symlink_to(link, target_is_directory=resolved.is_dir())
+            # Windows 可写入含正斜杠的相对链接，但打开时会报路径语法错误。
+            output.symlink_to(link.replace("/", os.sep), target_is_directory=resolved.is_dir())
             return True
         # os.walk 的 followlinks=False 不能保证排除 Windows 目录联接。
         if is_reparse_point(info):

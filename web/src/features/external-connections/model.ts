@@ -3,8 +3,35 @@ export type ConnectionDraft = { enabled: boolean; mode: "disabled" | "direct" | 
 export type ConnectionSnapshot = Partial<ConnectionDraft> & { revision: number; validation_errors?: string[]; connected?: boolean; oauth_verifier_ready?: boolean; provider_verified?: boolean }
 export const emptyConnection: ConnectionDraft = { enabled: false, mode: "disabled", endpoint: null, canonical_resource_url: null, tunnel_reference: null, runtime_secret_reference: null, trusted_issuers: [], issuer_jwks: [], client_allowlist: [], resource_mappings: [] }
 export type GrantDraft = { enabled: boolean; client_id: string; server_allowlist: string[]; tool_allowlist: string[]; access: ("read" | "write")[]; expires_at: string; rate_per_minute: number | null; concurrency: number | null }
-export type Grant = GrantDraft & { id: string; revision: number; state: "enabled" | "active" | "disabled" | "expired" | "revoked"; scope_currently_authorized: boolean; activation_errors?: string[]; limits_enforced?: boolean }
+export type Grant = GrantDraft & { id: string; revision: number; state: "enabled" | "active" | "disabled" | "expired" | "revoked"; scope_currently_authorized: boolean; skill_read_allowed?: boolean; activation_errors?: string[]; limits_enforced?: boolean }
 export type GrantList = { grants: Grant[]; connection_ready: boolean; activation_errors: string[]; allowed_client_ids?: string[] }
+
+export function externalGrantStatus(grant: Grant, now = Date.now()) {
+  if (grant.state === "revoked") return "revoked"
+  const expires = Date.parse(grant.expires_at)
+  if (grant.state === "expired" || expires <= now) return "expired"
+  if (!grant.enabled || !Number.isFinite(expires)
+      || grant.activation_errors?.some(reason => reason !== "scope_not_currently_authorized")) return "disabled"
+  if (grant.state === "enabled" || grant.state === "active") return "active"
+  // 普通工具范围变化也会令 state 变为 disabled，只有后端明确允许时才能继续管理 Skills。
+  if (grant.state === "disabled" && grant.skill_read_allowed === true && grant.access.includes("read")) return "skills_active"
+  return "disabled"
+}
+
+export function externalGrantConfirmation(editing: Grant | null, draft: GrantDraft, zh: boolean) {
+  const summary = `${draft.client_id} · ${draft.tool_allowlist.length} ${zh ? "个工具" : "tools"} · ${draft.expires_at}`
+  if (editing && editing.client_id !== draft.client_id) {
+    const title = draft.enabled
+      ? zh ? "更换客户端并启用授权？" : "Change client and enable this grant?"
+      : zh ? "更换客户端并保存为关闭状态？" : "Save this grant as disabled for the new client?"
+    const impact = zh
+      ? "保存后会清除此授权原有的 Skills 选择。新客户端需要重新勾选并确认。"
+      : "Saving clears all skills selected for this grant. Select and confirm skills again for the new client."
+    return { title, description: `${editing.client_id} · …${editing.id.slice(-8)} → ${summary}\n${impact}`, destructive: true }
+  }
+  return draft.enabled ? { title: zh ? "启用此个人授权范围？" : "Enable this personal grant scope?", description: summary } : null
+}
+
 export type BindingUser = { id: string; username: string; display_name: string; status: string }
 export function bindingUserLabel(user: BindingUser | null | undefined, unavailable = "User unavailable") {
   return user ? (user.display_name ? `${user.display_name} (@${user.username})` : `@${user.username}`) : unavailable

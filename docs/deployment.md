@@ -222,6 +222,8 @@ Never start old and new binaries concurrently against the same SQLite database.
 
 ## Rollback
 
+For SQLite migration `0028_skills`, restore the old application with its matching pre-upgrade backup. Reconcile later authorization changes before reopening access. [Upgrading to 0.5.17](releases.md#upgrading-to-0517) describes the skill data and read checks.
+
 If the previous release can still read the persistent data, restore the previous executable or image digest and restart one instance. Otherwise, stop Gate, preserve the failed state for investigation, and restore the matching pre-upgrade data and config backup before starting the previous version.
 
 Rollback is a destructive operational decision. Resolve exact backup paths and versions first; do not automate deletion of an unknown volume or data directory.

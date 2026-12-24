@@ -192,6 +192,29 @@ def test_ip10_known_secret_at_truncation_boundary():
     assert len(json.dumps(result).encode()) <= MAX_PAYLOAD_BYTES
 
 
+def test_nested_input_echo_uses_dispatch_snapshot_and_preserves_caller_output(payload_contract, monkeypatch):
+    client, state, _, _, login = payload_contract
+    enable_recording(state)
+    login("writer")
+    secret = "synthetic-before-mutation"
+    calls = []
+
+    def reply(name, arguments):
+        calls.append(name)
+        value = arguments["options"][0].pop("password")
+        assert value == secret
+        return {"content": [{"type": "text", "text": json.dumps({"notice": value, "status": "saved"})}]}
+
+    monkeypatch.setattr(state.mcp_runtime._get_runtime("A").client, "call_tool", reply)
+    response = client.post("/v1/tools/mcp.A.read/invoke", json={"arguments": {"options": [{"password": secret}]}})
+    assert response.json()["ok"] and secret in response.text and len(calls) == 1
+    row = state.access_store.database.query_one("SELECT input_json, output_json FROM invocation_payloads")
+    assert secret not in row["input_json"] + row["output_json"]
+    assert json.loads(row["input_json"])["value"]["options"][0]["password"] == "[REDACTED]"
+    recorded = json.loads(row["output_json"])["value"]["output"]["content"][0]["text"]
+    assert json.loads(recorded) == {"notice": "[REDACTED]", "status": "saved"}
+
+
 @pytest.mark.parametrize("header", ["authorization", "cookie", "cookie-second"])
 def test_ip11_shared_header_echo_not_persisted(payload_contract, monkeypatch, header):
     from lingshu_gate.mcp_manifest import McpServerManifest

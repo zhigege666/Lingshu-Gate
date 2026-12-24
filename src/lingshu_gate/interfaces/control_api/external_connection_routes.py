@@ -1,6 +1,7 @@
 """Default-disabled external trust and personal delegation management."""
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -8,6 +9,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from lingshu_gate.access_control import AccessControlStore, AccessDeniedError
+from lingshu_gate.application.skills import MANAGE_SKILLS
 from lingshu_gate.auth import AuthPrincipal, AuthStore
 from lingshu_gate.external_connection import ExternalConnectionConfig, _https_resource
 from lingshu_gate.external_connection_store import DraftRevisionConflict, ExternalConnectionStore
@@ -147,31 +149,27 @@ def register_external_connection_routes(app: FastAPI, *, auth_store: AuthStore,
                  definitions: dict[str, Any] | None = None) -> dict[str, Any]:
         expired = datetime.fromisoformat(grant["expires_at"]) <= datetime.now(timezone.utc)
         valid = allowed(grant, principal, definitions)
-        errors = activation_errors(grant, principal)
+        errors = store.activation_errors(principal.id, grant["client_id"])
+        # 普通工具范围变化不影响独立选择的 Skills，仍须满足外部接入、身份及读取范围要求。
+        skill_read_allowed = bool(grant["enabled"] and not grant["revoked_at"] and not expired
+                                  and not errors and "read" in grant["access"]
+                                  and all(access_store.has_control_permission(principal, code)
+                                          for code in (MANAGE_SKILLS, "tools.read")))
         if not valid:
             errors.append("scope_not_currently_authorized")
         state = ("revoked" if grant["revoked_at"] else "expired" if expired else
                  "enabled" if grant["enabled"] and not errors else "disabled")
         return {**grant, "connected": False, "state": state, "activation_errors": errors,
-                "scope_currently_authorized": valid, "oauth_authorized": False,
+                "scope_currently_authorized": valid, "skill_read_allowed": skill_read_allowed, "oauth_authorized": False,
                 "limits_enforced": state == "enabled"}
-
-    def activation_errors(payload: dict[str, Any], principal: AuthPrincipal) -> list[str]:
-        config = store.configuration()
-        errors = list(config.validation_errors())
-        if not config.enabled:
-            errors.append("external_connection_disabled")
-        if payload["client_id"] not in config.client_allowlist:
-            errors.append("client_not_allowed")
-        if not store.has_active_subject(principal.id):
-            errors.append("subject_link_required")
-        return errors
 
     def checked(payload: dict[str, Any], principal: AuthPrincipal) -> dict[str, Any]:
         if not allowed(payload, principal):
             raise HTTPException(403, detail="requested external scope is not currently authorized")
-        if payload.get("enabled") and activation_errors(payload, principal):
-            raise HTTPException(409, detail={"activation_errors": activation_errors(payload, principal)})
+        if payload.get("enabled"):
+            errors = store.activation_errors(principal.id, payload["client_id"])
+            if errors:
+                raise HTTPException(409, detail={"activation_errors": errors})
         return payload
 
     def emit(action: str, principal: AuthPrincipal, object_id: str) -> None:
@@ -247,12 +245,13 @@ def register_external_connection_routes(app: FastAPI, *, auth_store: AuthStore,
             payload = checked(body.model_dump(mode="json", exclude={"expected_revision"}), principal)
         payload["policy_version"] = old["policy_version"] + 1
         try:
-            grant = store.update_grant(principal.id, grant_id, payload, body.expected_revision)
+            grant = store.update_grant(principal.id, grant_id, payload, body.expected_revision, events=observability_store)
         except DraftRevisionConflict as exc:
             raise HTTPException(409, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(404, detail="grant not found") from exc
-        emit("grant_updated", principal, grant_id)
+        except sqlite3.Error as exc:
+            raise HTTPException(500, detail="external_grant_update_failed") from exc
         return describe(grant, principal)
 
     @app.delete("/v1/auth/external-grants/{grant_id}", tags=["external-connections"])

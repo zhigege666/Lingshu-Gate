@@ -51,6 +51,7 @@ test("OAuth entry avoids full definitions and the tool route still loads on navi
   const editor = await open(page, "en-US")
   expect(fullReads).toBe(0)
   await editor.getByRole("button", { name: "Cancel", exact: true }).click()
+  await page.getByRole("link", { name: "MCP & tools", exact: true }).click()
   await page.getByRole("link", { name: "Tool catalog", exact: true }).click()
   await expect(page.getByText("Navigation read tool", { exact: true }).first()).toBeVisible()
   expect(fullReads).toBe(1)

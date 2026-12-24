@@ -164,7 +164,7 @@ function PersonalResourcesPage({ view, locale, t, onInvoke, viewState = initialP
   }
   function changePage(next: number) { restoreTop.current = 0; setPage(next) }
   function openDetail(id: string) { setDetailPage(1); setSelected(id) }
-  const title = view === "myServers" ? (zh ? "我的 MCP" : "My MCP") : view === "myConnections" ? (zh ? "我的授权" : "My authorizations") : (zh ? "我的调用" : "My invocations")
+  const title = view === "myServers" ? (zh ? "我的 MCP" : "My MCP") : view === "myConnections" ? (zh ? "客户端授权" : "Client authorizations") : (zh ? "我的调用" : "My invocations")
   const trimmedQuery = query.trim().toLowerCase()
   const filtered = audits.filter(item => `${item.server_id} ${item.tool_id} ${item.correlation_id} ${item.outcome}`.toLowerCase().includes(trimmedQuery))
   const shownPage = view === "myServers" ? Math.min(page, Math.max(1, Math.ceil(total / 20))) : Math.min(page, Math.max(1, Math.ceil(filtered.length / 20)))

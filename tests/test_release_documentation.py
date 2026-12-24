@@ -236,7 +236,7 @@ def test_real_compose_archive_contains_rendered_onboarding_and_resolving_links(
 
 def test_http_management_operator_guides_ship_in_both_languages() -> None:
     manifest = json.loads((common.REPOSITORY_ROOT / "packaging/public-documentation.json").read_text())
-    for guide in ["http-mcp-connection-testing.md", "shared-system-credentials.md", "external-mcp-configuration.md", "cloudflare-tunnel.md", "release-updates.md"]:
+    for guide in ["http-mcp-connection-testing.md", "shared-system-credentials.md", "external-mcp-configuration.md", "cloudflare-tunnel.md", "release-updates.md", "skills.md"]:
         for prefix in ["docs/", "docs/zh-CN/"]:
             assert prefix + guide in manifest["files"]
             assert (common.REPOSITORY_ROOT / (prefix + guide)).is_file()

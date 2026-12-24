@@ -104,7 +104,7 @@ test('E2E-007 @delivery real upload, build, configure, deploy and start', async 
   const recordWrite = (request: import('@playwright/test').Request) => { if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())) unsavedWrites.push(request.url()) }
   page.on('request', recordWrite)
   await target.fill('synthetic-unsaved-target')
-  await page.locator('.console-rail-item[href="#/tools"]').click()
+  await page.locator('.console-rail-item[href="#/myServers"]').click()
   const leave = page.getByRole('alertdialog', { name: 'Discard changes and leave?', exact: true })
   await expect(leave).toBeVisible()
   await leave.getByRole('button', { name: 'Keep editing', exact: true }).click()

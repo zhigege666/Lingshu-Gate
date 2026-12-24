@@ -41,7 +41,8 @@
 | [浏览器回归](browser-regression.md) | 隔离真实后端 Playwright、合成大列表、场景编号及证据边界 |
 | [外部 OAuth 资源访问](external-connections.md) | 默认关闭的 JWT 验证、信任配置、个人委托与实际接入边界 |
 | [内置 OAuth 授权](builtin-oauth.md) | 复用已有用户、静态客户端、同意、刷新/撤销与公网代理放行清单 |
-| [我的授权](my-authorizations.md) | 统一个人凭据、MCP 持续范围、可编辑配额与安全/支持边界 |
+| [客户端授权](my-authorizations.md) | 统一个人凭据、MCP 持续范围、可编辑配额与安全/支持边界 |
+| [个人云端 Skills](skills.md) | 上传技能包、核对版本并授权客户端读取 |
 | [OAuth Console 密度](oauth-console-density.md) | 开发中的范围编辑器与已配置管理布局、不变授权边界及合成证据 |
 | [发行产物](releases.md) | 平台归档、checksum、SBOM、构建元数据、离线镜像和发布规则 |
 | [0.4.0 验证记录](release-validation.md) | 已执行检查、合成截图与剩余验收缺口 |

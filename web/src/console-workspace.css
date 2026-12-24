@@ -185,9 +185,7 @@
 
 .console-rail-item > span {
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
   line-height: 1.35;
 }
 
@@ -240,7 +238,8 @@
   background: hsl(var(--primary));
 }
 
-.console-rail-item:focus-visible {
+.console-rail-item:focus-visible,
+.console-page-links a:focus-visible {
   outline: 2px solid hsl(var(--ring));
   outline-offset: 2px;
 }
@@ -260,6 +259,39 @@
 .console-content-services {
   max-width: none;
   padding: 0;
+}
+
+.console-page-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--panel-gap);
+  margin-bottom: var(--panel-gap);
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.console-content-services > .console-page-links {
+  margin-bottom: 0;
+  padding: var(--space-2) var(--page-padding-inline) 0;
+}
+
+.console-page-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+  padding-inline: var(--space-1);
+  border-bottom: 2px solid transparent;
+  text-decoration: none;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+}
+
+.console-page-links a:hover {
+  color: hsl(var(--foreground));
+}
+
+.console-page-links a[aria-current="page"] {
+  color: hsl(var(--primary));
+  border-color: currentColor;
 }
 
 .page-header {
@@ -870,7 +902,12 @@
 @media (max-width: 960px) {
   .console-shell {
     --console-header-height: 108px;
+  }
+  .console-shell, .console-shell[data-rail-collapsed="true"] {
     --console-rail-width: 0px;
+  }
+  .console-rail-toggle.ant-btn {
+    display: none;
   }
   .console-mobile-menu.ant-btn {
     display: inline-flex;
@@ -1133,7 +1170,7 @@
 .console-content :is(button, a, input, textarea, [role="combobox"]):focus-visible { outline-color: hsl(var(--ring)); outline-offset: 3px; }
 @media (hover: hover) { .console-content tbody tr:focus-within { background: hsl(var(--accent)); } }
 @media (pointer: coarse) {
- .console-rail-item, .filter-radio > label { min-height: 44px; }
+ .console-rail-item, .console-page-links a, .filter-radio > label { min-height: 44px; }
  .page-toolbar-reset.ant-btn { min-height: 36px; }
 }
 

@@ -21,7 +21,7 @@ async function openEditor(page: Page, historyForward = false, options: { locale?
   if (historyForward) {
     await page.goto('/console/#/dashboard')
     await page.locator('.console-rail-item[href="#/servers"]').click()
-    await page.locator('.console-rail-item[href="#/tools"]').click()
+    await page.locator('.console-rail-item[href="#/myServers"]').click()
     await page.goBack()
   } else await page.goto('/console/#/servers')
   const zh = options.locale === 'zh-CN'

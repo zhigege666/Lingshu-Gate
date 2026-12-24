@@ -7,13 +7,14 @@ from lingshu_gate.telemetry import mark_execution_started, observed_builtin, que
 import logging
 import hashlib
 import json
-import re
 import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace as replace_dataclass
 from typing import Any
 
+from lingshu_gate.invocation_payloads import InvocationRedaction
 from lingshu_gate.logging import log_event
+from lingshu_gate.redaction import REDACTED
 from lingshu_gate.models import ToolDefinition, ToolInvokeResponse
 from lingshu_gate.domain.tool_structure import FrozenToolDefinition, freeze_tool_definition
 from lingshu_gate.domain.mcp_request_outcome import McpRequestTimeout, find_request_timeout
@@ -22,10 +23,6 @@ from lingshu_gate.argument_preparation import ArgumentPreparer, owned_arguments
 ToolHandler = Callable[..., dict[str, Any]]
 CatalogListener = Callable[[dict[str, ToolDefinition | None], frozenset[str]], None]
 logger = logging.getLogger(__name__)
-SENSITIVE_LOG_KEY = re.compile(
-    r"(?:password|passwd|secret|token|authorization|cookie|credential|api[_-]?key|private[_-]?key|data_base64)",
-    re.IGNORECASE,
-)
 MAX_LOG_STRING_LENGTH = 4_096
 MAX_LOG_COLLECTION_ITEMS = 100
 
@@ -495,8 +492,17 @@ class ToolRegistry:
             context = replace_dataclass(context, receipt_tool_id=tool_id,
                                         receipt_arguments_json=prepared.receipt_arguments_json)
 
-        sensitive_inputs = _metadata_fields(record.definition.metadata, "sensitive_input_fields")
-        sensitive_outputs = _metadata_fields(record.definition.metadata, "sensitive_output_fields")
+        redaction = InvocationRedaction(
+            _metadata_fields(record.definition.metadata, "sensitive_input_fields") | {"data_base64"},
+            _metadata_fields(record.definition.metadata, "sensitive_output_fields") | {"data_base64"},
+        )
+        redaction.prepare(arguments)
+
+        def log_copy(value: Any, *, is_input: bool = False) -> Any:
+            # 先处理完整凭据和嵌套 JSON，再应用日志长度上限，避免残留口令前缀。
+            safe = redaction.capture(value, is_input=is_input)
+            return _bounded_log_value(safe.get("value", REDACTED))
+
         log_event(
             logger,
             logging.INFO,
@@ -504,7 +510,7 @@ class ToolRegistry:
             "Tool invocation started",
             tool_id=tool_id,
             source=record.definition.source,
-            arguments=_safe_log_value(arguments, sensitive_fields=sensitive_inputs),
+            arguments=log_copy(arguments, is_input=True),
         )
         try:
             if record.contextual:
@@ -529,7 +535,7 @@ class ToolRegistry:
                 "Tool invocation succeeded",
                 tool_id=tool_id,
                 source=record.definition.source,
-                output=_safe_log_value(output, sensitive_fields=sensitive_outputs),
+                output=log_copy(output),
             )
             return ToolInvokeResponse(ok=True, tool_id=tool_id, output=output)
         except ToolExecutionError as exc:
@@ -542,7 +548,7 @@ class ToolRegistry:
                 "Tool invocation returned a business error",
                 tool_id=tool_id,
                 source=record.definition.source,
-                error=_safe_log_value(payload, sensitive_fields=sensitive_outputs),
+                error=log_copy(payload),
             )
             return ToolInvokeResponse(ok=False, tool_id=tool_id, output=payload, error=exc.message)
         except Exception as exc:  # noqa: BLE001 - tool boundary must normalize errors
@@ -560,8 +566,7 @@ class ToolRegistry:
                 "Tool invocation failed",
                 tool_id=tool_id,
                 source=record.definition.source,
-                error=str(exc),
-                exc_info=True,
+                error_type=type(exc).__name__,
             )
             return ToolInvokeResponse(ok=False, tool_id=tool_id, error=str(exc))
 
@@ -573,28 +578,13 @@ def _metadata_fields(metadata: dict[str, Any], name: str) -> frozenset[str]:
     return frozenset(str(item).strip().lower() for item in raw if str(item).strip())
 
 
-def _safe_log_value(
-    value: Any,
-    *,
-    key: str | None = None,
-    sensitive_fields: frozenset[str] = frozenset(),
-    depth: int = 0,
-) -> Any:
-    """只生成日志副本；不改变工具实际参数和返回值。"""
-
-    if key and (key.lower() in sensitive_fields or SENSITIVE_LOG_KEY.search(key)):
-        return "[REDACTED]"
+def _bounded_log_value(value: Any, depth: int = 0) -> Any:
     if depth >= 8:
         return "[TRUNCATED_DEPTH]"
     if isinstance(value, dict):
         items = list(value.items())
         object_result: dict[str, Any] = {
-            str(item_key): _safe_log_value(
-                item_value,
-                key=str(item_key),
-                sensitive_fields=sensitive_fields,
-                depth=depth + 1,
-            )
+            str(item_key): _bounded_log_value(item_value, depth + 1)
             for item_key, item_value in items[:MAX_LOG_COLLECTION_ITEMS]
         }
         if len(items) > MAX_LOG_COLLECTION_ITEMS:
@@ -602,14 +592,12 @@ def _safe_log_value(
         return object_result
     if isinstance(value, (list, tuple)):
         list_result = [
-            _safe_log_value(item, sensitive_fields=sensitive_fields, depth=depth + 1)
+            _bounded_log_value(item, depth + 1)
             for item in list(value)[:MAX_LOG_COLLECTION_ITEMS]
         ]
         if len(value) > MAX_LOG_COLLECTION_ITEMS:
             list_result.append(f"[TRUNCATED_ITEMS:{len(value) - MAX_LOG_COLLECTION_ITEMS}]")
         return list_result
-    if isinstance(value, bytes):
-        return f"[BYTES:{len(value)}]"
     if isinstance(value, str) and len(value) > MAX_LOG_STRING_LENGTH:
         return f"{value[:MAX_LOG_STRING_LENGTH]}…[TRUNCATED:{len(value)}]"
     return value

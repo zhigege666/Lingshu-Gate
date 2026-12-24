@@ -16,7 +16,8 @@ import { usePageRefresh } from "@/components/page-refresh"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Toaster } from "@/components/ui/toast"
 import { TableEmptyRow } from "@/pages/page-utils"
-import { transportLabel, connectionGuideStepErrors, connectionDraft, connectionError, connectionReadiness, emptyConnection, eligibleTools, grantError, type ConnectionSnapshot, type Grant, type GrantDraft, type GrantList } from "@/features/external-connections/model"
+import { transportLabel, connectionGuideStepErrors, connectionDraft, connectionError, connectionReadiness, emptyConnection, eligibleTools, externalGrantConfirmation, externalGrantStatus, grantError, type ConnectionSnapshot, type Grant, type GrantDraft, type GrantList } from "@/features/external-connections/model"
+import { skillAccessStatusLabel } from "@/features/external-connections/my-authorizations-model"
 import { ExternalSubjectLinks } from "@/pages/external-subject-links"
 import { BuiltinOAuthGrants, BuiltinOAuthInfrastructure } from "@/pages/oauth-management"
 import type { Locale, TFunction } from "@/i18n"
@@ -129,7 +130,7 @@ function ExternalConnectionInfrastructure({ locale, t }: Props) {
     <p className="text-sm text-muted-foreground">{zh ? "可返回任意步骤。步骤位置会保留；未保存的输入离开前会提示，已保存配置可继续编辑。" : "Revisit any step. Your step position is retained; leaving warns about unsaved input, and saved configuration can be resumed."}</p>
     <ConnectionGuide zh={zh} mode={draft.mode} step={guideStep} onStep={changeGuideStep} disabled={busy}>
       {guideStep < 2 && configurationForm}
-      {guideStep === 2 && <div className="space-y-4"><ExternalSubjectLinks locale={locale} t={t} issuers={snapshot?.trusted_issuers ?? []} /><p>{zh ? "用户在“我的授权”设置自己的授权；管理员不能替用户自动同意 OAuth。" : "Users configure their own grants in My authorizations; administrators cannot automatically consent on their behalf."}</p><a href="#/myConnections" className="underline">{zh ? "打开我的授权" : "Open My authorizations"}</a></div>}
+      {guideStep === 2 && <div className="space-y-4"><ExternalSubjectLinks locale={locale} t={t} issuers={snapshot?.trusted_issuers ?? []} /><p>{zh ? "用户自行在“客户端授权”中配置访问权限。管理员不能代替用户同意 OAuth。" : "Users configure their own grants in Client authorizations. Administrators cannot consent on their behalf."}</p><a href="#/myConnections" className="underline">{zh ? "打开客户端授权" : "Open Client authorizations"}</a></div>}
       {guideStep === 3 && <><ConnectionGuideChecks draft={connectionDraft(snapshot || {revision:0})} zh={zh} />{dirty && <p className="text-sm text-warning">{zh ? "检查针对已保存配置；前面步骤还有未保存修改。" : "Checks use saved configuration; previous steps contain unsaved edits."}</p>}<Button className="mt-3" disabled={busy} onClick={() => void load()}>{zh ? "重新读取配置状态" : "Reload configuration status"}</Button></>}
       {formError && <Alert className="mt-4" type="error" title={formError} />}
       {message && <Alert className="mt-4" type="success" title={message} />}
@@ -149,6 +150,15 @@ function ExternalConnectionInfrastructure({ locale, t }: Props) {
     </FormDialog>{confirmDialog}
     <ExternalSubjectLinks locale={locale} t={t} issuers={snapshot?.trusted_issuers ?? []} />
   </div>
+}
+
+function ExternalGrantStatus({ grant, zh }: { grant: Grant; zh: boolean }) {
+  const status = externalGrantStatus(grant)
+  if (status === "skills_active") return <Tag color="warning" className="whitespace-normal">{skillAccessStatusLabel(zh)}</Tag>
+  return <><Tag>{statusLabel(status, zh)}</Tag>
+    {grant.activation_errors?.length ? <p className="text-xs">{grant.activation_errors.map(reason => activationReason(reason, zh)).join(" · ")}</p> : null}
+    {!grant.scope_currently_authorized && <p>{zh ? "原工具范围不再全部有效" : "Some selected tools are no longer authorized"}</p>}
+  </>
 }
 
 const newGrant = (): GrantDraft => ({ enabled: false, client_id: "", server_allowlist: [], tool_allowlist: [], access: ["read"], expires_at: "", rate_per_minute: 6000, concurrency: 100 })
@@ -272,7 +282,8 @@ export function ExternalIdentityGrants({ locale, t, embedded = false, snapshot, 
     if (draft.enabled && (!readiness.connection_ready || activationBlockers.length)) { setFormError(activationBlockers.map(code => activationReason(code, zh)).join(" · ") || (zh ? "外部验证配置尚未启用" : "External verification is not enabled")); return }
     pending.current = true; setBusy(true); setFormError("")
     try {
-      if (draft.enabled && !(await confirm({ title: zh ? "启用此个人授权范围？" : "Enable this personal grant scope?", description: `${draft.client_id} · ${draft.tool_allowlist.length} ${zh ? "个工具" : "tools"} · ${draft.expires_at}` }))) return
+      const review = externalGrantConfirmation(editing, draft, zh)
+      if (review && !(await confirm(review))) return
       const result = await request<Grant>(`/v1/auth/external-grants${editing ? `/${encodeURIComponent(editing.id)}` : ""}`, { method: editing ? "PATCH" : "POST", body: JSON.stringify({ ...draft, ...(editing ? { expected_revision: editing.revision } : {}) }) })
       if (result.enabled !== draft.enabled) throw new Error("Unexpected enablement state")
       setGrants(current => editing ? current.map(item => item.id === result.id ? result : item) : [result, ...current]); setOpen(false); onChanged?.(); setMessage(zh ? "个人授权设置已保存；未执行外部 OAuth 登录。" : "Personal grant saved; no external OAuth sign-in was performed.")
@@ -304,12 +315,12 @@ export function ExternalIdentityGrants({ locale, t, embedded = false, snapshot, 
   useEffect(() => { if (!action) return; if (action.action === "revoke" && action.grant) void revoke(action.grant); else edit(action.grant) }, [action?.nonce])
   return <div className="space-y-4" data-authorization-page={!embedded ? "" : undefined}>
     {!embedded && <>
-    <PageHeader closeLabel={t("close")} title={zh ? "我的授权" : "My authorizations"} toolbar={<PageToolbar query={query} onQueryChange={setQuery} placeholder={zh ? "搜索本人授权" : "Search your grants"} clearLabel={t("clearSearch")} />} actions={<Button data-authorization-create disabled={busy || Boolean(error)} onClick={() => edit()}>{zh ? "新建个人授权" : "New personal grant"}</Button>} />
+    <PageHeader closeLabel={t("close")} title={zh ? "客户端授权" : "Client authorizations"} toolbar={<PageToolbar query={query} onQueryChange={setQuery} placeholder={zh ? "搜索本人授权" : "Search your grants"} clearLabel={t("clearSearch")} />} actions={<Button data-authorization-create disabled={busy || Boolean(error)} onClick={() => edit()}>{zh ? "新建个人授权" : "New personal grant"}</Button>} />
     <ConnectionNotice zh={zh} />
     {error && <Alert type="error" title={error} action={<Button data-authorization-retry disabled={busy} onClick={() => void load()}>{t("retry")}</Button>} />}
     {message && <Alert type="success" title={message} />}
     <RemainingList>
-    <ListViewport viewport={paging.viewport} label={zh ? "本人授权" : "Your grants"}><Table><TableHeader><TableRow><TableHead>Client ID</TableHead><TableHead>{zh ? "范围 / 有效期" : "Scope / expiry"}</TableHead><TableHead>{t("status")}</TableHead><TableHead>{t("actions")}</TableHead></TableRow></TableHeader><TableBody>{!paging.items.length ? <TableEmptyRow colSpan={4} title={busy ? t("loadingData") : error ? t("notLoaded") : trimmedQuery && grants.length ? t("noMatchingRecords") : zh ? "还没有个人授权。" : "No personal grants yet."} action={trimmedQuery && grants.length ? <Button size="small" onClick={() => setQuery("")}>{t("clearSearch")}</Button> : undefined} /> : paging.items.map(item => <TableRow key={item.id}><TableCell>{item.client_id}<div className="text-xs">{item.id}</div></TableCell><TableCell>{item.tool_allowlist.length} {zh ? "个工具" : "tools"} · {item.access.join(" / ")}<div>{item.expires_at}</div></TableCell><TableCell><Tag>{statusLabel(item.state, zh)}</Tag>{item.activation_errors?.length ? <p className="text-xs">{item.activation_errors.map(reason => activationReason(reason, zh)).join(" · ")}</p> : null}{!item.scope_currently_authorized && <p>{zh ? "范围已不获准" : "Scope no longer authorized"}</p>}</TableCell><TableCell><div className="flex gap-2">{item.enabled && <Button size="small" disabled={busy} onClick={() => void disable(item)}>{zh ? "关闭" : "Disable"}</Button>}<Button size="small" disabled={busy || item.state === "revoked"} onClick={() => edit(item)}>{t("edit")}</Button><Button size="small" danger disabled={busy || item.state === "revoked"} onClick={() => void revoke(item)}>{zh ? "撤销" : "Revoke"}</Button></div></TableCell></TableRow>)}</TableBody></Table></ListViewport>
+    <ListViewport viewport={paging.viewport} label={zh ? "本人授权" : "Your grants"}><Table><TableHeader><TableRow><TableHead>Client ID</TableHead><TableHead>{zh ? "范围 / 有效期" : "Scope / expiry"}</TableHead><TableHead>{t("status")}</TableHead><TableHead>{t("actions")}</TableHead></TableRow></TableHeader><TableBody>{!paging.items.length ? <TableEmptyRow colSpan={4} title={busy ? t("loadingData") : error ? t("notLoaded") : trimmedQuery && grants.length ? t("noMatchingRecords") : zh ? "还没有个人授权。" : "No personal grants yet."} action={trimmedQuery && grants.length ? <Button size="small" onClick={() => setQuery("")}>{t("clearSearch")}</Button> : undefined} /> : paging.items.map(item => <TableRow key={item.id}><TableCell>{item.client_id}<div className="text-xs">{item.id}</div></TableCell><TableCell>{item.tool_allowlist.length} {zh ? "个工具" : "tools"} · {item.access.join(" / ")}<div>{item.expires_at}</div></TableCell><TableCell><ExternalGrantStatus grant={item} zh={zh} /></TableCell><TableCell><div className="flex gap-2">{item.enabled && <Button size="small" disabled={busy} onClick={() => void disable(item)}>{zh ? "关闭" : "Disable"}</Button>}<Button size="small" disabled={busy || item.state === "revoked"} onClick={() => edit(item)}>{t("edit")}</Button><Button size="small" danger disabled={busy || item.state === "revoked"} onClick={() => void revoke(item)}>{zh ? "撤销" : "Revoke"}</Button></div></TableCell></TableRow>)}</TableBody></Table></ListViewport>
     <ListPagination paging={paging} t={t} />
     </RemainingList>
     </>}

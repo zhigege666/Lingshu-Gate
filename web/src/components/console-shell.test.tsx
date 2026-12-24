@@ -22,7 +22,7 @@ function NavigationFixture({ permissions, authenticated = true, adminSession = t
 }) {
   const t: TFunction = key => translate(locale, key)
   const { navGroups, navById } = useConsoleNavigation({ locale, t, can: permission => permissions.includes(permission), authenticated, adminSession })
-  return <ConsoleShell view={view} title={navById[view].label} user={user} version="test" groups={navGroups} items={navById} busy={false}
+  return <ConsoleShell view={view} title={navById[view].label} user={user} version="test" groups={navGroups} busy={false}
     onNavigate={() => {}} onRefresh={() => {}} onSearch={() => {}} onLogout={() => {}}>
     <PageHeader title={navById[view].label} />
   </ConsoleShell>
@@ -30,63 +30,106 @@ function NavigationFixture({ permissions, authenticated = true, adminSession = t
 
 function navigationMarkup(props: Parameters<typeof NavigationFixture>[0]) {
   const html = renderToStaticMarkup(<NavigationFixture {...props} />)
-  const navigation = html.match(/<nav\b[^>]*>([\s\S]*?)<\/nav>/)?.[1]
-  expect(navigation).toBeDefined()
-  return navigation!
+  const rail = html.match(/<nav\b[^>]*data-console-nav="desktop"[^>]*>([\s\S]*?)<\/nav>/)?.[1]
+  const pages = html.match(/<nav\b[^>]*data-console-nav="pages"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? ""
+  expect(rail).toBeDefined()
+  return { rail: rail!, pages }
 }
 
-describe("控制台直接导航", () => {
-  it("全部已授权页面直接呈现为可访问的路由链接，无需打开二级菜单", () => {
-    const html = navigationMarkup({ permissions: [...new Set(CONSOLE_ROUTES.map(route => route.permission))], view: "myConnections" })
-    const links = [...html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>/g)]
-    const visibleRoutes = CONSOLE_ROUTES.filter(route => !("hidden" in route && route.hidden))
-    expect(links).toHaveLength(visibleRoutes.length)
-    for (const route of visibleRoutes) {
-      expect(links.filter(link => link[1] === consoleViewHash(route.id))).toHaveLength(1)
-      expect(parseConsoleHash(consoleViewHash(route.id)).view).toBe(route.id)
-    }
-    expect(html).not.toContain("<button")
-    expect(html.match(/aria-current="page"/g)).toHaveLength(1)
-    expect(html).toMatch(/<a[^>]*href="#\/myConnections"[^>]*aria-current="page"/)
+function links(html: string) {
+  return [...html.matchAll(/<a\b[^>]*href="([^"]+)"/g)].map(link => link[1])
+}
+
+const viewer = ["console.view", "credentials.manage.self", "tools.read"]
+const operator = [...viewer, "skills.manage.self", "audit.read", "tools.invoke", "operations.manage"]
+const admin = [...new Set(CONSOLE_ROUTES.map(route => route.permission))]
+
+describe("控制台分组导航", () => {
+  it.each([
+    { role: "管理员", permissions: admin, counts: [6, 6, 2], total: 23 },
+    { role: "运维", permissions: operator, counts: [6, 2, 2], total: 15 },
+    { role: "观察者", permissions: viewer, counts: [5], total: 7 },
+  ])("$role 每个可见路由均可从一级入口或页签直达", ({ permissions, counts, total }) => {
+    const { rail } = navigationMarkup({ permissions })
+    const groups = rail.split('class="console-nav-group"').slice(1)
+    expect(groups.map(group => links(group).length)).toEqual(counts)
+    expect(rail).not.toContain("<button")
+    const reachable = links(rail).flatMap(hash => {
+      const { view } = parseConsoleHash(hash)
+      const { pages } = navigationMarkup({ permissions, view })
+      if (!pages) return [hash]
+      expect(links(pages)[0]).toBe(hash)
+      return links(pages)
+    })
+    const visible = CONSOLE_ROUTES.filter(route => !("hidden" in route && route.hidden) && permissions.includes(route.permission))
+    expect(reachable).toHaveLength(total)
+    expect(reachable).toEqual(visible.map(route => consoleViewHash(route.id)))
+    expect(new Set(reachable).size).toBe(total)
+    for (const route of CONSOLE_ROUTES) expect(parseConsoleHash(consoleViewHash(route.id)).view).toBe(route.id)
   })
 
-  it.each(["zh-CN", "en-US"] as const)("%s 导航名称描述任务且保持旧路由", locale => {
-    const html = navigationMarkup({ permissions: [...new Set(CONSOLE_ROUTES.map(route => route.permission))], locale })
+  it.each(["zh-CN", "en-US"] as const)("%s 显示菜单标题和当前页面，保持原地址", locale => {
+    const { rail, pages } = navigationMarkup({ permissions: admin, locale, view: "tools" })
     const expected = locale === "zh-CN"
-      ? { dashboard: "总览", tools: "工具目录", invoke: "工具调试", diagnostics: "健康检查", accessRoles: "角色与权限", myConnections: "我的授权" }
-      : { dashboard: "Overview", tools: "Tool catalog", invoke: "Tool testing", diagnostics: "Health checks", accessRoles: "Roles &amp; permissions", myConnections: "My authorizations" }
-    expect(html).not.toContain('href="#/personalTokens"')
-    expect(parseConsoleHash("#/personalTokens").view).toBe("personalTokens")
-    for (const [route, label] of Object.entries(expected)) {
-      const link = [...html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)].find(match => match[1] === `#/${route}`)
-      expect(link?.[2]).toContain(`>${label}</span>`)
-    }
+      ? ["工作台", "MCP 与工具", "Skills", "客户端授权", "服务与管理", "成员与权限", "连接管理", "运行监控"]
+      : ["Workspace", "MCP &amp; tools", "Skills", "Client authorizations", "Services &amp; administration", "Members &amp; access", "Connection management", "Monitoring"]
+    for (const label of expected) expect(rail).toContain(">" + label + "<")
+    expect(rail.match(/data-active="true"/g)).toHaveLength(1)
+    expect(rail).toMatch(/<a[^>]*href="#\/myServers"[^>]*aria-current="location"/)
+    expect(links(pages)).toEqual(["#/myServers", "#/tools", "#/invoke"])
+    expect(pages).toContain(locale === "zh-CN" ? "工具目录" : "Tool catalog")
+    expect(pages).toContain(locale === "zh-CN" ? "工具调试" : "Tool testing")
+    expect(pages.match(/aria-current="page"/g)).toHaveLength(1)
+    expect(pages).toMatch(/<a[^>]*href="#\/tools"[^>]*aria-current="page"/)
+  })
+
+  it("每组仅展示有权限的页签，首项无权时直接打开下一个有权页面", () => {
+    const permissions = ["classifications.manage", "roles.manage", "grants.manage", "system_settings.manage"]
+    const { rail, pages } = navigationMarkup({ permissions, view: "accessGrants" })
+    expect(links(rail)).toEqual(["#/toolClassifications", "#/accessRoles", "#/nodeLinks", "#/systemSettings"])
+    expect(links(pages)).toEqual(["#/accessRoles", "#/accessGrants"])
+    expect(pages).toMatch(/<a[^>]*href="#\/accessGrants"[^>]*aria-current="page"/)
+    const review = navigationMarkup({ permissions, view: "toolClassifications" })
+    expect(review.rail).toMatch(/<a[^>]*href="#\/toolClassifications"[^>]*aria-current="page"/)
+    expect(review.pages).toBe("")
+    expect(navigationMarkup({ permissions: operator, view: "configs" }).pages).not.toContain("#/toolClassifications")
   })
 
   it("节点互联仅对有系统设置权限的管理员会话开放", () => {
-    const permissions = ["system_settings.manage"]
-    expect(navigationMarkup({ permissions })).toContain("节点互联")
-    expect(navigationMarkup({ permissions, locale: "en-US" })).toContain("Node links")
-    expect(navigationMarkup({ permissions, authenticated: false })).not.toContain("#/nodeLinks")
-    expect(navigationMarkup({ permissions, adminSession: false })).not.toContain("#/nodeLinks")
-    expect(navigationMarkup({ permissions: ["operations.manage"] })).not.toContain("#/nodeLinks")
+    const permissions = ["system_settings.manage", "external_connections.manage"]
+    const view = "connectionInfrastructure"
+    expect(links(navigationMarkup({ permissions, view }).pages)).toEqual(["#/connectionInfrastructure", "#/nodeLinks"])
+    expect(navigationMarkup({ permissions, view, locale: "en-US" }).pages).toContain("Node links")
+    for (const options of [{ authenticated: false }, { adminSession: false }, { permissions: ["external_connections.manage"] }]) {
+      const { rail, pages } = navigationMarkup({ permissions, view, ...options })
+      expect(rail).toContain("#/connectionInfrastructure")
+      expect(rail + pages).not.toContain("#/nodeLinks")
+    }
   })
 
-  it("受限账号只看到实际授权的页面", () => {
-    const html = navigationMarkup({ permissions: ["tools.read", "audit.read"] })
-    expect([...html.matchAll(/href="([^"]+)"/g)].map(link => link[1])).toEqual(["#/myServers", "#/tools", "#/invoke", "#/invocationAudit"])
-    expect(html).not.toContain("用户管理")
-    expect(html).not.toContain("资源授权")
-    expect(html).not.toContain("配置管理")
+  it("无权访问的深链不会借同组其他权限选中页面", () => {
+    const { rail, pages } = navigationMarkup({ permissions: operator, view: "toolClassifications" })
+    expect(rail).toContain("#/servers")
+    expect(rail).not.toContain("aria-current")
+    expect(pages).toBe("")
   })
 
-  it("未启用登录时不出现必须绑定个人身份的凭据页面", () => {
-    const html = navigationMarkup({ permissions: ["console.view", "credentials.manage.self"], authenticated: false, view: "dashboard" })
-    expect([...html.matchAll(/href="([^"]+)"/g)].map(link => link[1])).toEqual(["#/dashboard"])
+  it("隐藏路由保留地址，单页入口不显示多余的页签", () => {
+    const { rail, pages } = navigationMarkup({ permissions: admin, view: "myConnections" })
+    expect(rail).not.toContain("#/uploads")
+    expect(rail).not.toContain("#/personalTokens")
+    expect(rail).toMatch(/<a[^>]*href="#\/myConnections"[^>]*aria-current="page"/)
+    expect(pages).toBe("")
   })
 
-  it("没有可见页面时仍可渲染导航容器", () => {
-    const html = navigationMarkup({ permissions: [] })
-    expect(html).not.toContain("<a ")
+  it("未启用登录时不显示绑定个人身份的页面", () => {
+    const { rail } = navigationMarkup({ permissions: ["console.view", "credentials.manage.self", "skills.manage.self"], authenticated: false, view: "dashboard" })
+    expect(links(rail)).toEqual(["#/dashboard"])
+  })
+
+  it("没有可见页面时仍可渲染导航容器，隐藏空分组", () => {
+    const { rail, pages } = navigationMarkup({ permissions: [] })
+    expect(rail).not.toContain("console-nav-group")
+    expect(links(rail + pages)).toEqual([])
   })
 })

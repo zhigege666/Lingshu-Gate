@@ -45,7 +45,7 @@ from lingshu_gate.protocol.version import (
     MCP_PROTOCOL_VERSION,
     resolve_downstream_protocol_version,
 )
-from lingshu_gate.redaction import redact_text, redact_value
+from lingshu_gate.redaction import redact_text, redact_value, rpc_error_code, rpc_log_summary
 from lingshu_gate.transports.http import build_protocol_request
 
 logger = logging.getLogger(__name__)
@@ -363,7 +363,7 @@ class StreamableHttpMcpClient:
             error_summary = {
                 "method": method,
                 "request_id": request_id,
-                "error_code": error_code,
+                "error_code": rpc_error_code(error_code, self._redaction_values),
             }
             log_event(logger, logging.INFO if negotiating else logging.ERROR, "gate.mcp.request_error_received", "MCP discovery requires initialization" if negotiating else "MCP request returned error", server_id=self.manifest.id, **error_summary)
             self._store_log("info" if negotiating else "error", "MCP discovery requires initialization" if negotiating else "MCP request returned error", "gate.mcp.request_error_received", error_summary)
@@ -545,7 +545,7 @@ class StreamableHttpMcpClient:
                 self._resolve_headers()
                 headers = self._http_headers(protocol_headers)
                 if self.settings.mcp_log_payloads and not self._sensitive_payloads:
-                    log_event(logger, logging.DEBUG, "gate.mcp.http_message_sent", "MCP HTTP message sent", server_id=self.manifest.id, payload=self._redact(message))
+                    log_event(logger, logging.DEBUG, "gate.mcp.http_message_sent", "MCP HTTP message sent", server_id=self.manifest.id, payload=rpc_log_summary(message))
                 request = urllib.request.Request(self.endpoint, data=body, headers=headers, method="POST")
                 remaining = _remaining_seconds(deadline)
                 # urllib does not expose how much of a failed POST was sent.
@@ -626,7 +626,7 @@ class StreamableHttpMcpClient:
                     f"Invalid JSON from MCP endpoint: {self._redact_text(raw[:500])}"
                 ) from exc
             if self.settings.mcp_log_payloads and not self._sensitive_payloads:
-                log_event(logger, logging.DEBUG, "gate.mcp.http_message_received", "MCP HTTP message received", server_id=self.manifest.id, payload=self._redact(parsed))
+                log_event(logger, logging.DEBUG, "gate.mcp.http_message_received", "MCP HTTP message received", server_id=self.manifest.id, payload=rpc_log_summary(parsed, self._redaction_values))
             return parsed if isinstance(parsed, dict) else {"result": parsed}
 
     def _read_sse_response(
@@ -720,7 +720,7 @@ class StreamableHttpMcpClient:
         if not isinstance(message, dict):
             return None
         if self.settings.mcp_log_payloads and not self._sensitive_payloads:
-            log_event(logger, logging.DEBUG, "gate.mcp.http_message_received", "MCP HTTP SSE message received", server_id=self.manifest.id, payload=self._redact(message))
+            log_event(logger, logging.DEBUG, "gate.mcp.http_message_received", "MCP HTTP SSE message received", server_id=self.manifest.id, payload=rpc_log_summary(message, self._redaction_values))
         if request_id is None or message.get("id") == request_id:
             return message
         return None

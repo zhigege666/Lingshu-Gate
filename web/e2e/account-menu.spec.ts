@@ -82,8 +82,8 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       }
       await account.click()
       await expect(menu).toBeVisible()
-      await page.locator('[data-console-nav="desktop"] a[href="#/tools"]').click()
-      await expect(page).toHaveURL(/\/#\/tools$/)
+      await page.locator('[data-console-nav="desktop"] a[href="#/myServers"]').click()
+      await expect(page).toHaveURL(/\/#\/myServers$/)
       await expect(menu).toHaveCount(0)
       await expect(account).toHaveAttribute('aria-expanded', 'false')
     })

@@ -48,7 +48,7 @@ MCP 名称取自真实服务 manifest，ID 次级显示；名称缺失时明确�
 
 ## 查看本人授权
 
-**我的授权**统一展示个人 API 令牌、Gate OAuth 和外部提供方授权，可按认证方式筛选。Gate OAuth 保留原始 grant ID 和本人权限校验，撤销不会影响其他来源记录。数量只描述已成功读取的个人记录，各来源失败独立提示。统一列表与编辑器见[我的授权](my-authorizations.md)。
+**客户端授权**统一展示个人 API 令牌、Gate OAuth 和外部提供方授权，可按认证方式筛选。Gate OAuth 保留原始 grant ID 和本人权限校验，撤销不会影响其他来源记录。数量只描述已成功读取的个人记录，各来源失败独立提示。统一列表与编辑器见[客户端授权](my-authorizations.md)。
 
 列表分别展示已记录工具范围、UTC 到期/剩余时间、速率/并发、状态和操作。剩余时间按最近读取或筛选计算，不是实时倒计时；仅在 API 提供时展示授权时间，短授权 ID 区分同名客户端。详情可查看并复制完整授权/客户端 ID。工具数打开只读范围，优先展示名称，支持搜索、MCP/读写筛选、每页 50 行及既有 100 MCP/5,000 工具上限；历史范围不代表当前仍获准。已过期、撤销和关闭记录保留详情，移除无效修改按钮。有效授权缩小与撤销保留明确确认、版本校验和后端本人权限边界；关闭只读详情不会修改授权。
 
@@ -109,7 +109,7 @@ Gate 不跨请求缓存入站授权，下一次 `tools/list` 和 `tools/call` �
 
 管理入口只接受精确 audience 的内置 OAuth，不接受外部 issuer、Gate API bearer 或 Console Cookie；跨资源授权码和刷新也拒绝，不提供其他内置或业务工具。共用 AS 元数据仍只声明业务 scopes，管理资源元数据/challenge 声明管理 scopes；实际客户端是否申请管理 scope 仍未验证。配置客户端或启用入口不代表 ChatGPT 连接验收。
 
-**我的连接**中，有效管理授权提供**调整管理目标**。实际管理员所有者使用当前 Console 会话、`operations.manage`、`tools.invoke`，读取当前目标/grant 版本、预览并明确确认精确策略。私有 `GET .../management-targets`、`POST .../management-targets/preview`、`POST .../management-targets` 绑定会话/Origin、依赖及单次确认，将 CAS 与脱敏审计一起提交。最多 1,000 个精确目标，不接受通配符；后续移除全部目标拒绝全部目标操作。同一管理 JWT 跟随当前目标，旧计划失败，已同意工具/JWT/令牌族 scope/业务授权均不扩展。历史详情保持只读。完整边界见[管理契约](oauth-external-management-design.md)与[外部流程](external-mcp-configuration.md)，包括连接绑定计划/幂等及排队后的权限重检。
+**客户端授权**中，有效管理授权提供**调整管理目标**。实际管理员所有者使用当前 Console 会话、`operations.manage`、`tools.invoke`，读取当前目标/grant 版本、预览并明确确认精确策略。私有 `GET .../management-targets`、`POST .../management-targets/preview`、`POST .../management-targets` 绑定会话/Origin、依赖及单次确认，将 CAS 与脱敏审计一起提交。最多 1,000 个精确目标，不接受通配符；后续移除全部目标拒绝全部目标操作。同一管理 JWT 跟随当前目标，旧计划失败，已同意工具/JWT/令牌族 scope/业务授权均不扩展。历史详情保持只读。完整边界见[管理契约](oauth-external-management-design.md)与[外部流程](external-mcp-configuration.md)，包括连接绑定计划/幂等及排队后的权限重检。
 
 ## 公网代理放行清单
 

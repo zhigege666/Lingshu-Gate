@@ -464,6 +464,8 @@ def register_oauth_routes(app: FastAPI, *, server: OAuthServer, observability: O
                                for key, value in current.items() if key not in grant["tools"] and value["server_id"] in continuous_servers)
         return {**safe, "tools": tools, "client_name": client["name"] if client else grant["client_id"],
                 "resource_kind": "management" if management else "business", "state": state,
+                "skill_read_allowed": state == "active" and not management and "tools.read" in scopes
+                                      and "tools.read" in grant["scopes"],
                 "effective_tool_count": sum(bool(item["currently_authorized"]) for item in tools) + continuous_count,
                 "scope_catalog_mode": "paged" if server.candidate_catalog is not None and not management else "legacy",
                 "scope_currently_authorized": all(item["currently_authorized"] for item in tools)}

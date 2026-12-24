@@ -107,6 +107,12 @@ Gate 仅有两种启用的外部接入类型：`secure_mcp_tunnel` 和 `direct` 
 
 后续经批准的设置顺序为：配置受信关系、将 provider subject 绑定 Gate 用户、审核发布工具并分配普通 Gate 权限，再启用该用户面向指定客户端的委托。provider 同意与令牌签发由 Gate 外部完成。用 `activation_errors`、`scope_currently_authorized` 和记录 `state` 检查本地就绪状态；`limits_enforced=true` 表示当前有效启用的本地授权执行配额，非有效记录为 false；它不代表 provider 同意，启用记录也不等于外部登录或连接成功。
 
+### 外部委托的技能访问
+
+更改 `client_id` 时，Gate 在同一事务中清空该条委托上的全部[技能授权](skills.md)。请为新客户端重新核对并勾选技能。改回原 Client ID 不会恢复之前的选择。
+
+`scope_currently_authorized` 描述普通工具范围。该范围失效时，若委托已启用、未过期、未撤销且具备读取权限，外部配置、客户端许可和身份绑定仍有效，`skill_read_allowed` 仍可能为 true。此标记本身不授予权限。每次读取都会检查调用者、令牌范围和所选技能。即使显示「工具范围有变，Skills 可用」，仍可在「工作台 → 客户端授权」打开「选择 Skills」单独撤销授权。
+
 ## JWT 验证与权限
 
 验证器使用 [PyJWT 的签名与 claim 验证](https://pyjwt.readthedocs.io/en/stable/api.html)，固定算法允许列表。当前只接受 RS256 及至少 2048 位 RSA 签名公钥。要求 `kid`、精确 `iss`、非空 `sub`、`aud` 和 `exp`；存在 `nbf`、`iat` 时也校验。`typ` 须表明访问令牌用途：接受 `at+jwt`；`JWT`（包括省略 header type）还须有已签名的 `token_use=access` claim。显式 `token_use=id` 或其他用途会被拒绝。包含 `jku`、`x5u`、内嵌 `jwk` 或 `crit` 的 token header 会被拒绝。

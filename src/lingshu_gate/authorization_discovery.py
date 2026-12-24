@@ -54,6 +54,17 @@ def principal_authorization(principal: AuthPrincipal) -> tuple[str, str] | None:
     return None
 
 
+class SkillGrantConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    selection_revision: str = Field(pattern="^[0-9a-f]{64}$")
+
+
+class SkillGrantRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    skill_ids: list[str] = Field(max_length=512)
+    csrf: str = Field(min_length=43, max_length=43)
+
+
 class DiscoveryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     tool_discovery_mode: DiscoveryMode
@@ -92,25 +103,57 @@ def register_authorization_discovery_routes(app: FastAPI, auth: AuthStore, acces
         current = live_console_session(auth, principal, session)
         if not auth.enabled or current is None:
             raise HTTPException(403, detail="session_required")
-        access.require_control_permission(current, "credentials.manage.self")
+        if not access.has_control_permission(current, "credentials.manage.self"):
+            raise HTTPException(403, detail="credentials_permission_required")
         return current, session
 
-    def state(connection: sqlite3.Connection, principal: AuthPrincipal, kind: str, authorization_id: str) -> dict[str, Any]:
+    def state(connection: sqlite3.Connection, principal: AuthPrincipal, kind: str, authorization_id: str,
+              *, for_skills: bool = False) -> dict[str, Any]:
         table = {"api": "api_tokens", "builtin": "gate_oauth_grants", "external": "user_external_grant_drafts"}[kind]
         row = connection.execute(f"SELECT * FROM {table} WHERE id=? AND user_id=?", (authorization_id, principal.id)).fetchone()
         if row is None:
             raise HTTPException(404, detail="authorization_not_found")
         record = dict(row)
-        if kind == "builtin" and (auth.builtin_oauth is None or record["resource"] != auth.builtin_oauth.store.config()["resource"]):
-            raise HTTPException(409, detail="management_discovery_fixed")
+        if kind == "builtin":
+            if auth.builtin_oauth is None:
+                raise HTTPException(409, detail="management_discovery_fixed")
+            config = auth.builtin_oauth.store.config(connection)
+            if record["resource"] != config["resource"]:
+                raise HTTPException(409, detail="management_discovery_fixed")
+            if for_skills:
+                # 授权之后仍可停用客户端、收窄其范围。选取和提交必须核对同一业务客户端。
+                client = connection.execute(
+                    "SELECT enabled,scopes_json,resources_json,revision FROM gate_oauth_clients WHERE id=?",
+                    (record["client_id"],),
+                ).fetchone()
+                if (not config["enabled"] or not client or not client["enabled"]
+                        or "business" not in json.loads(client["resources_json"])):
+                    raise HTTPException(409, detail="authorization_unavailable")
+                if "tools.read" not in json.loads(client["scopes_json"]):
+                    raise HTTPException(403, detail="skill_read_scope_required")
+                record["client_revision"] = client["revision"]
+                record["configuration_revision"] = config["revision"]
         expired = record.get("expires_at")
-        if kind == "external":
-            expired = json.loads(record["payload_json"]).get("expires_at")
+        external = json.loads(record["payload_json"]) if kind == "external" else None
+        if external is not None:
+            expired = external.get("expires_at")
         if isinstance(expired, str):
             expired = datetime.fromisoformat(expired).timestamp()
         if record.get("revoked_at") or record.get("state") == "revoked" or expired and expired <= time.time():
             raise HTTPException(409, detail="authorization_unavailable")
+        if for_skills:
+            if external is not None:
+                store = auth.external_connections
+                if store is None or store.activation_errors(principal.id, external["client_id"]):
+                    raise HTTPException(409, detail="authorization_unavailable")
+                readable = external.get("enabled") and "read" in external.get("access", [])
+            else:
+                readable = bool(set(json.loads(record["scopes_json"])) & {"tools.read", "*", "mcp.read", "mcp.write"})
+            if not readable:
+                raise HTTPException(403, detail="skill_read_scope_required")
         setting = discovery_setting(connection, kind, authorization_id)
+        if for_skills and external is not None:
+            setting["external_client_id"] = external["client_id"]
         # 绑定基础授权记录；预览后撤销或该记录变化都不能套用原确认。
         record.pop("last_used_at", None)
         if kind == "api":
@@ -132,6 +175,70 @@ def register_authorization_discovery_routes(app: FastAPI, auth: AuthStore, acces
 
     def reply(value: dict[str, Any]) -> JSONResponse:
         return JSONResponse(value, headers={"Cache-Control": "no-store"})
+
+    def skill_state(connection: sqlite3.Connection, principal: AuthPrincipal,
+                    kind: str, authorization_id: str) -> dict[str, Any]:
+        from lingshu_gate.application.skills import MANAGE_SKILLS, available_skills
+
+        if not all(access.has_control_permission(principal, code) for code in (MANAGE_SKILLS, "tools.read")):
+            raise HTTPException(403, detail="skill_permission_required")
+        current = state(connection, principal, kind, authorization_id, for_skills=True)
+        return {"record_digest": current["record_digest"], "external_client_id": current.get("external_client_id"),
+                "skills": available_skills(connection, principal.id, kind, authorization_id)}
+
+    def read_selection(principal: AuthPrincipal, session: str,
+                       kind: str, authorization_id: str) -> tuple[dict[str, Any], str]:
+        with auth.database.session() as connection:
+            connection.execute("BEGIN")
+            current = skill_state(connection, principal, kind, authorization_id)
+        # 切换客户端和保存后的回读不占写入票据。修订绑定当前会话、授权和已展示的发布版本。
+        revision = binding({"session": hash_secret(session), "kind": kind, "id": authorization_id, "state": current})
+        return current, revision
+
+    @app.get("/v1/auth/authorizations/{kind}/{authorization_id}/skills", tags=["skills"])
+    def skill_options(kind: AuthorizationKind, authorization_id: str,
+                      identity: tuple = Depends(owner)) -> JSONResponse:
+        principal, session = identity
+        current, revision = read_selection(principal, session, kind, authorization_id)
+        return reply({"skills": current["skills"], "selection_revision": revision,
+                      "external_client_id": current["external_client_id"]})
+
+    @app.post("/v1/auth/authorizations/{kind}/{authorization_id}/skills/csrf", tags=["skills"])
+    def confirm_skill_selection(request: Request, kind: AuthorizationKind, authorization_id: str,
+                                body: SkillGrantConfirmation, identity: tuple = Depends(owner)) -> JSONResponse:
+        if not console_origin_allowed(request):
+            raise HTTPException(403, detail="origin_not_allowed")
+        principal, session = identity
+        current, revision = read_selection(principal, session, kind, authorization_id)
+        if body.selection_revision != revision:
+            raise HTTPException(409, detail="skill_selection_changed")
+        try:
+            ticket = csrf.issue(principal, session, f"skills:{kind}:{authorization_id}", binding(current))
+        except ConsoleCsrfError as exc:
+            raise HTTPException(exc.status, detail=exc.code) from exc
+        return reply(ticket)
+
+    @app.post("/v1/auth/authorizations/{kind}/{authorization_id}/skills", tags=["skills"])
+    def grant_skills(request: Request, kind: AuthorizationKind, authorization_id: str,
+                     body: SkillGrantRequest, identity: tuple = Depends(owner)) -> JSONResponse:
+        if not console_origin_allowed(request):
+            raise HTTPException(403, detail="origin_not_allowed")
+        with auth.database.session() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            principal, session = owner(request)
+            current = skill_state(connection, principal, kind, authorization_id)
+            # 新增授权由持有人明确选择。发现模式、固定工具、读写分类均不会隐式改变这一集合。
+            selected = set(body.skill_ids)
+            if len(selected) != len(body.skill_ids) or not selected <= {row["id"] for row in current["skills"]}:
+                raise HTTPException(400, detail="invalid_skill_selection")
+            consume(connection, principal, session, body.csrf, f"skills:{kind}:{authorization_id}", current)
+            connection.execute("DELETE FROM skill_grants WHERE kind=? AND authorization_id=?", (kind, authorization_id))
+            connection.executemany("INSERT INTO skill_grants(kind,authorization_id,skill_id) VALUES(?,?,?)",
+                                   ((kind, authorization_id, skill_id) for skill_id in selected))
+            observability.emit_event("gate.skills.grants_updated", source="skills", subject_type=kind,
+                subject_id=authorization_id, payload={"actor_id": principal.id, "skill_ids": sorted(selected)},
+                connection=connection)
+        return reply({"skill_ids": sorted(selected)})
 
     @app.get("/v1/auth/authorizations/{kind}/{authorization_id}/discovery", tags=["access"])
     def options(kind: AuthorizationKind, authorization_id: str,
