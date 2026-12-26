@@ -8,6 +8,9 @@ This documentation describes the current Gate product boundary. English is autho
 |---|---|
 | [Getting started](getting-started.md) | Released native/Docker trial, production and source entry paths |
 | [First authorized call](first-call.md) | Demo, initial login, read-only token, denied write, audit and revocation |
+| [Client authorizations](my-authorizations.md) | Manage API tokens and OAuth grants, choose MCP tools and set quotas |
+| [Personal cloud skills](skills.md) | Upload a skill, publish a version and grant or revoke client read access |
+| [Online and automatic updates](release-updates.md) | Check releases, update native packages on startup or configure a host updater for Docker and Unraid |
 | [Argument policies](argument-policies.md) | Bounded rules, pure evaluation and effective-input enforcement |
 | [Private connector](private-connector.md) | Fixed targets, separate credentials and TLS |
 | [OpenAPI adapter](openapi-adapter.md) | Local subset and immutable HTTP contracts |
@@ -41,8 +44,6 @@ This documentation describes the current Gate product boundary. English is autho
 | [Browser regression](browser-regression.md) | Isolated real-backend Playwright, synthetic large lists, scenario IDs and evidence boundaries |
 | [External OAuth resource access](external-connections.md) | Default-disabled JWT verification, trust configuration, personal delegations and integration boundaries |
 | [Built-in OAuth authorization](builtin-oauth.md) | Existing Gate users, static clients, consent, refresh/revoke and public proxy allowlist |
-| [Client authorizations](my-authorizations.md) | Unified personal credentials, continuous MCP scope, editable quotas and safety/support boundaries |
-| [Personal cloud skills](skills.md) | Upload a package, review versions and grant clients read access |
 | [OAuth Console density](oauth-console-density.md) | Development scope-editor and configured-management layout, unchanged authorization and synthetic evidence |
 | [Release artifacts](releases.md) | Platform archives, checksums, SBOM, build metadata, offline images, and publishing rules |
 | [0.4.0 validation record](release-validation.md) | Executed checks, synthetic screenshots and remaining acceptance gaps |
@@ -71,4 +72,4 @@ Use the three purpose-specific endpoints above for orchestration.
 ## Network and updates
 
 - [Cloudflare Tunnel](cloudflare-tunnel.md)
-- [Release update checks](release-updates.md)
+- [Online and automatic updates](release-updates.md)

@@ -32,6 +32,10 @@ For an existing 0.5.10 installation, verify and extract 0.5.11 in a separate dir
 
 In **System settings → Updates**, an administrator can confirm **Update now** for a newer stable release or enable **Automatic updates**. Both controls require the one-time host setup below. Checking for a release never installs it. Automatic updates default to off. After opt-in Gate checks roughly every 24 hours, even with the Console closed. A missed check runs after Gate starts. Turning the switch off prevents future requests. It cannot recall a request already handed off.
 
+![Updates tab with Update now available and Automatic updates switched off](images/console/en-US/v0.5.18-updates.png)
+
+*The screenshot uses a simulated `0.5.18-rc.1` runtime to show an available stable release. For a one-time update, select **Update now** and confirm. Enable **Automatic updates** separately to follow future stable releases.*
+
 ### One-time setup
 
 1. Back up the database, data directory, keys, configuration and host definition together. Keep a known-good image digest for rollback. Continue using manual upgrades for digest-pinned, version-pinned, offline or local images. To opt in, take the publisher from the official release’s `Docker Hub mirror` line and replace `exampleteam` below. Use the short reference `exampleteam/lingshu-gate:latest`. This floating tag follows stable releases and can change between the check and the pull.

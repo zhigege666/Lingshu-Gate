@@ -17,22 +17,22 @@ Each database has one Gate writer. Native can execute trusted local processes; D
 
 ## Download and verify
 
-Download from [Lingshu Gate v0.5.0](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.0), together with `SHA256SUMS`. Choose one archive:
+Open the [latest stable release](https://github.com/zhigege666/Lingshu-Gate/releases/latest). Under **Assets**, download the archive for your platform and `SHA256SUMS` from the same release. In the filenames below, replace `<version>` with the release number without its leading `v`.
 
 | Platform | File |
 |---|---|
-| Linux x86-64 | `lingshu-gate-v0.5.0-linux-x86_64.tar.gz` |
-| Linux ARM64 | `lingshu-gate-v0.5.0-linux-aarch64.tar.gz` |
-| Windows x86-64 | `lingshu-gate-v0.5.0-windows-x86_64.zip` |
-| macOS Intel | `lingshu-gate-v0.5.0-macos-x86_64.tar.gz` |
-| macOS Apple silicon | `lingshu-gate-v0.5.0-macos-arm64.tar.gz` |
-| Docker Compose | `lingshu-gate-v0.5.0-docker-compose.tar.gz` |
+| Linux x86-64 | `lingshu-gate-v<version>-linux-x86_64.tar.gz` |
+| Linux ARM64 | `lingshu-gate-v<version>-linux-aarch64.tar.gz` |
+| Windows x86-64 | `lingshu-gate-v<version>-windows-x86_64.zip` |
+| macOS Intel | `lingshu-gate-v<version>-macos-x86_64.tar.gz` |
+| macOS Apple silicon | `lingshu-gate-v<version>-macos-arm64.tar.gz` |
+| Docker Compose | `lingshu-gate-v<version>-docker-compose.tar.gz` |
 
-Verify that exact file against its single matching checksum line before extracting or running it. [Release verification](releases.md) provides Linux, macOS and Windows commands and build-provenance verification. Stop if the line is missing, duplicated or does not match. Each extracted package has its own English/Chinese README and local copies of these guides.
+Before extracting the archive, [verify the download](releases.md#verify-a-download) using the command for Linux, macOS or Windows and the exact filename you downloaded. Stop if the checksum entry is missing, duplicated or does not match. The guide also covers build provenance. Each package includes English and Chinese READMEs and local copies of these guides.
 
 ## Run a native package
 
-Extract the verified archive, enter its directory and run `./start.sh` on Linux/macOS or `.\start.cmd` on Windows. The directory name matches the archive without its extension, for example `lingshu-gate-v0.5.0-linux-x86_64`. Keep this terminal open.
+Extract the verified archive and enter the directory containing the launcher. Run `./start.sh` on Linux or macOS, or `.\start.cmd` on Windows. Keep this terminal open.
 
 Visit [http://127.0.0.1:8000/](http://127.0.0.1:8000/). In a second terminal in the package directory, read `data/initial-admin-credentials.json` with `cat` or PowerShell `Get-Content`. Sign in, change the initial password and sign in again. Gate removes that file and invalidates the old session. Read credentials only on your computer; omit them from shared logs, screenshots and reports.
 
@@ -40,7 +40,7 @@ The launcher defaults to package-local `data/`, `config/mcp.d/` and `workspace/`
 
 ## Run the released Docker trial
 
-After verifying and extracting the Compose archive, enter `lingshu-gate-v0.5.0-docker-compose` and run:
+After verifying and extracting the Compose archive, run these commands in the directory containing `compose.quickstart.yaml`.
 
 ```bash
 cp .env.quickstart.example .env.quickstart
@@ -81,3 +81,9 @@ Use separate development data, configuration and workspace paths, following [loc
 ## Finish the first call
 
 The [first-call guide](first-call.md) walks through an independent in-memory demo, explicit review/publication, a separate viewer's authorization, dynamic tool discovery, real invocation, audit, denied writes, invalid revisions, stopping/restarting the demo and revocation. A healthy Gate alone does not mean a downstream tool is published or authorized.
+
+## Next steps
+
+- [Client authorizations](my-authorizations.md) — Create an API token or manage an existing OAuth grant. Choose which MCP tools the client can use.
+- [Personal cloud skills](skills.md) — Upload and publish a skill, then grant a client read access to it.
+- [Online and automatic updates](release-updates.md) — Check for a new release, configure updates on native startup or connect a host updater for Docker or Unraid.

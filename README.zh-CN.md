@@ -1,18 +1,21 @@
 # Lingshu Gate
 
-自托管 MCP 网关：连接工具，限定谁可以调用，并记录调用结果。
+自托管的 MCP 网关。通过一个入口连接多个服务，为不同客户端分配工具和 Skills，并审计每次调用。
 
 [English](README.md) · [下载 0.5.18](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.18) · [开始使用](docs/zh-CN/getting-started.md) · [文档](docs/zh-CN/README.md) · [安全](SECURITY.zh-CN.md)
 
-<img src="docs/images/console/zh-CN/v0.5.0-discovery.png" alt="Lingshu Gate 0.5.0：每条授权的固定工具、逻辑组和有界文本预览" width="1200">
+[发布 Skill](docs/zh-CN/skills.md) · [给客户端授权](docs/zh-CN/my-authorizations.md) · [配置在线升级和自动升级](docs/zh-CN/release-updates.md)
 
-*0.5.0 Console，以合成用户和服务在 2560×1440 下实际截图。[捕获记录](docs/images/console/v0.5.0-capture.json)。*
+<img src="docs/images/console/zh-CN/v0.5.18-skills.png" alt="Skills 列表中 release-review 已发布 v2，最新上传的 v3 仍待发布，已有两条关联授权" width="1200">
+
+*图中 `release-review` 的两条授权仍读取 v2。发布 v3 后，这两条授权会跟随新版本。[0.5.18 控制台实拍，使用合成数据](docs/images/console/v0.5.18-capture.json)。*
 
 ## 适合哪些场景
 
-- **统一受控工具入口：** 接入多个 MCP 服务，审核并发布工具，再通过一个 `/mcp` 入口为不同用户和授权提供限定范围。
-- **接入已有服务：** 通过明确配置的连接器访问私网 HTTP MCP，或将本地 OpenAPI 快照中的选定操作转换为工具。可信本地 stdio 和项目交付使用原生 Gate。
-- **核对运行结果：** 查看调用决策，限制实际工具参数，并按需接入 Prometheus 指标或 OTLP 链路。
+- **集中管理工具。** 接入 MCP 服务，审核并发布工具。每个客户端通过同一个 `/mcp` 地址访问获准的工具。
+- **共享工作方法。** 把操作说明和参考资料打包成 Skill。选择能读取它的客户端，Gate 不执行包内脚本。
+- **连接现有服务。** 通过显式配置的连接器访问私网 HTTP MCP，或从本地 OpenAPI 快照中选择操作。可信本地 stdio 和项目交付请用原生 Gate。
+- **核对调用结果。** 查看允许或拒绝调用的原因，限制工具参数，按需接入 Prometheus 指标和 OTLP 链路。
 
 ## 快速开始
 
@@ -73,6 +76,9 @@ uv run lingshu-gate
 - SQLite 迁移 `0029_container_update` 保留检查代理，默认关闭自动升级。升级前一致备份数据、配置和密钥。固定摘要部署继续手动升级。
 
 参见[升级设置](docs/zh-CN/release-updates.md)、[备份和回退](docs/zh-CN/releases.md)、[更新记录](CHANGELOG.zh-CN.md)和[双语发行说明](packaging/release-notes.md)。
+
+<details>
+<summary>往期版本说明（0.5.10 至 0.5.17）</summary>
 
 ## 0.5.17 — 个人云端 Skills、控制台分组与日志脱敏
 
@@ -140,6 +146,8 @@ uv run lingshu-gate
 如果 Gate 启动后主库文件消失，`GET /readyz` 返回 HTTP 503，不会创建替代文件。数据库检查只打开已有文件，用一个只读连接读取基线迁移记录。正常启动、迁移和业务写入沿用原有行为。
 
 就绪检查不会恢复丢失的数据，也不能证明下一次写入一定成功。参见[运维说明](docs/zh-CN/operations.md#sqlite-数据库就绪检查)。
+
+</details>
 
 ## 架构总览
 
@@ -267,7 +275,7 @@ Core 管理的凭据加密保存；辅助进程使用独立受保护本地凭据
 - 已实现的自动化测试使用合成隔离环境；真实 ChatGPT/OAuth、用户 Git/代理与生产升级验收需要另行完成。不同平台的原生产物和镜像以该 Tag 的发布工作流实际结果为准。
 
 - [Cloudflare Tunnel](docs/zh-CN/cloudflare-tunnel.md) — 通过独立 cloudflared Sidecar 发布内网服务。
-- [版本更新检查](docs/zh-CN/release-updates.md) — 检查最新 GitHub Release，并单独配置检查代理。
+- [在线升级与自动升级](docs/zh-CN/release-updates.md)涵盖检查代理、原生包启动时更新，以及 Docker 和 Unraid 的宿主配置。
 
 ## 文档
 

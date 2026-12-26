@@ -12,6 +12,14 @@ Use an authenticated Console session. Administrators and operators have `skills.
 4. Select a business client with read access. Choose **Review change**, check the name, authentication type and identifier, then confirm. You can also choose **Grant client access** later. This changes only the selected skill for that authorization.
 5. Refresh the client or reconnect to update cached descriptions and tools. Publishing a different version, including a previous one, switches subsequent reads for existing assignments.
 
+### Which version does a client read?
+
+Compare **Published** and **Latest** in the Skills library. Here, v3 of `release-review` has been uploaded. Clients still read v2, marked **Published**. Open **Versions** to inspect the files and SHA-256. Existing assignments switch to v3 when you confirm **Publish version**.
+
+![Reviewing the SKILL.md and digest for v3 while v2 remains published](images/console/en-US/v0.5.18-skill-version.png)
+
+To assign several skills to one client, open [Client authorizations](my-authorizations.md#select-skills).
+
 ## Manage client access
 
 Use **Workspace → Client authorizations → Select skills** to manage one API token, built-in business OAuth grant or external OAuth delegation. Selection requires `credentials.manage.self`, `skills.manage.self` and `tools.read`. Each authorization starts empty and can select up to 512 skills. Browsing the client list uses no write tickets. If the grant or version changes during review, reload the selection before confirming. If the result is unclear, check the saved list before retrying.
@@ -22,7 +30,7 @@ Revocation blocks subsequent reads. **Disable skill** clears all assignments for
 
 ## Package requirements
 
-A package contains one `SKILL.md` at the root or under a single enclosing directory. Start the file with YAML front matter.
+A package contains one `SKILL.md` at the root or under a single enclosing directory. Start the file with YAML front matter. Include the referenced `references/checklist.md` file in the folder or ZIP when using this example.
 
 ```markdown
 ---

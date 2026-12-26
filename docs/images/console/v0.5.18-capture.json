@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "product_version": "0.5.18",
+  "source_revision": "1a2df6ef55faf3419f9d905763a334e5bc5b7c0f",
+  "browser": "Google Chrome 159.0.8154.108",
+  "started_utc": "2026-12-26T15:15:20Z",
+  "completed_utc": "2026-12-26T15:19:02Z",
+  "data": "Local production Console build with isolated synthetic API responses. The update panel simulates a 0.5.18-rc.1 runtime and a stable 0.5.18 release. No client grant or container update was submitted.",
+  "images": [
+    {
+      "file": "en-US/v0.5.18-skills.png",
+      "locale": "en-US",
+      "theme": "light",
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "capture": "viewport",
+      "width": 1920,
+      "height": 1080,
+      "captured_utc": "2026-12-26T15:16:28Z",
+      "sha256": "8922fa6d9dda2c0e668178ec8f4be7581d261eb70118deea7b7bafae16cda09d",
+      "pixel_edits": false
+    },
+    {
+      "file": "en-US/v0.5.18-skill-version.png",
+      "locale": "en-US",
+      "theme": "light",
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "capture": "dialog",
+      "width": 920,
+      "height": 566,
+      "captured_utc": "2026-12-26T15:18:59Z",
+      "sha256": "6a6f484484d37289e5c44969808b174a0ab7a1c7d0be9fc5113ef8fcb431313d",
+      "pixel_edits": false
+    },
+    {
+      "file": "en-US/v0.5.18-client-skills.png",
+      "locale": "en-US",
+      "theme": "light",
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "capture": "dialog",
+      "width": 720,
+      "height": 796,
+      "captured_utc": "2026-12-26T15:17:02Z",
+      "sha256": "b743c7a04498f367ba9892cb366f30daa91314c3fe43f7035fc8db19e14a5395",
+      "pixel_edits": false
+    },
+    {
+      "file": "en-US/v0.5.18-updates.png",
+      "locale": "en-US",
+      "theme": "light",
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "capture": "tabpanel",
+      "width": 1432,
+      "height": 297,
+      "captured_utc": "2026-12-26T15:17:26Z",
+      "sha256": "b4e103bdd7c2f73e5708a89071aa0a8268596828a7e431f1ee0619e5fd394b4e",
+      "pixel_edits": false
+    },
+    {
+      "file": "zh-CN/v0.5.18-skills.png",
+      "locale": "zh-CN",
+      "theme": "light",
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "capture": "viewport",
+      "width": 1920,
+      "height": 1080,
+      "captured_utc": "2026-12-26T15:15:20Z",
+      "sha256": "25cf67b7f3f352fa63ae75f66341c6eb4b393a9cfe43c1395dd3eed1a86832d5",
+      "pixel_edits": false
+    },
+    {
+      "file": "zh-CN/v0.5.18-skill-version.png",
+      "locale": "zh-CN",
+      "theme": "light",
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "capture": "dialog",
+      "width": 920,
+      "height": 566,
+      "captured_utc": "2026-12-26T15:19:02Z",
+      "sha256": "c83d563195bbf222daf1ee8ff513c17bd79bed7c8044f6bb8229389a0f661b9d",
+      "pixel_edits": false
+    },
+    {
+      "file": "zh-CN/v0.5.18-client-skills.png",
+      "locale": "zh-CN",
+      "theme": "light",
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "capture": "dialog",
+      "width": 720,
+      "height": 776,
+      "captured_utc": "2026-12-26T15:17:11Z",
+      "sha256": "884f64398322d7102b0652995bc0efb34c09917418b80ca4a90713c7fe3cfb10",
+      "pixel_edits": false
+    },
+    {
+      "file": "zh-CN/v0.5.18-updates.png",
+      "locale": "zh-CN",
+      "theme": "light",
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "capture": "tabpanel",
+      "width": 1432,
+      "height": 297,
+      "captured_utc": "2026-12-26T15:17:28Z",
+      "sha256": "954b11d36c18d29cf2bf1f5ec3b79bb198d4181e9a1e1bd4c5afb941a2aa69af",
+      "pixel_edits": false
+    }
+  ]
+}

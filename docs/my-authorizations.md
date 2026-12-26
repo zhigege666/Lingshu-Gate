@@ -4,11 +4,19 @@
 
 Open **Workspace → Client authorizations** to manage your personal API tokens and OAuth grants.
 
-## One personal entry
+## Select skills
 
-Use **Select skills** on a read-enabled business authorization to choose [published skills](skills.md). You can also grant or revoke one skill from **Workspace → Skills** while preserving the other assignments and the client’s tool scope. Check the client name, authentication type and identifier before confirming. Access includes all files and follows future published versions. Discovery preferences never grant skill access.
+1. Choose **Select skills** on a business authorization with read access. Check the name, authorization type, identifier and read scope in the dialog title. Only [published skills](skills.md) are available.
+2. Select the skills the client needs. In this example, **Engineering** has three selections. The list shows the published version of `release-review`, v2.
+3. Choose **Save**, review the additions and removals, then confirm. Refresh the client’s tool directory or reconnect. This authorization can read all files in the selected skills and follows future published versions.
+
+![The Engineering API token has release-review, incident-summary and api-reference selected](images/console/en-US/v0.5.18-client-skills.png)
+
+To grant or revoke a single skill, use **Workspace → Skills → Grant client access**. This preserves the other assignments and the client’s tool scope. Discovery preferences never grant skill access.
 
 Changing an external grant’s Client ID clears its skill assignments. **Tool scope changed, skills available** means the ordinary tool selection is no longer fully authorized while skill access remains available. Use **Select skills** to remove an assignment independently. Refreshing a client cache does not grant OAuth access.
+
+## One personal entry
 
 When an administrator grants you access to an MCP from a [linked node](node-links.md), select it here alongside local services. Check the source name and service ID before confirming. You only need an account and token on the Gate you connect to. Legacy account-following API tokens continue to use local services only. To include a remote service, create an independent token or switch an existing token to independent scope and explicitly select the desired local and remote services. The switch is irreversible.
 
@@ -38,7 +46,7 @@ The Tool discovery column opens a centered editor for that record with On demand
 
 Client settings now save only the name and endpoint; generated configuration omits `tool_mode`, including when reading old browser preferences. Legacy URL/header mode hints are ignored; only the authorization setting applies. Refresh the client tool cache or reconnect after switching. Owner confirmation, CSRF, revision checks and atomic audit protect changes; unknown outcomes require readback before retrying. This does not edit global rules, MCP client plugin configuration or the host's local-MCP/plugin routing preference.
 
-Actual local synthetic screenshots: [independent modes](images/console/continuous-authorization/runtime-discovery-per-authorization.png), [mode editor](images/console/continuous-authorization/runtime-discovery-editor.png), and [client settings without the duplicate choice](images/console/continuous-authorization/runtime-client-settings-without-mode.png). These do not prove deployment or real-client cache refresh.
+Earlier synthetic checks covered [independent modes](images/console/continuous-authorization/runtime-discovery-per-authorization.png), [mode editor](images/console/continuous-authorization/runtime-discovery-editor.png), and [client settings without the duplicate choice](images/console/continuous-authorization/runtime-client-settings-without-mode.png). These do not prove deployment or real-client cache refresh.
 
 ## Editable quotas and safe saving
 

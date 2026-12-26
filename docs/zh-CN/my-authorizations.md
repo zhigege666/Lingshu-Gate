@@ -4,11 +4,19 @@
 
 打开「工作台 → 客户端授权」管理个人 API 令牌和 OAuth 授权。
 
-## 统一个人入口
+## 选择 Skills
 
-在具备读取范围的业务授权上，点击「选择 Skills」勾选[已发布的技能](skills.md)。也可从「工作台 → Skills」为单个客户端添加或撤销一个技能，其他技能和工具范围保持不变。确认前请核对客户端名称、认证方式和标识。授权包含该技能的全部文件，并跟随后续发布的版本。工具发现偏好不会自动授予技能访问权。
+1. 在目标业务授权行点击「选择 Skills」。核对弹窗标题中的客户端名称、授权方式、标识和读取范围。只有具备读取范围的业务授权才能选择[已发布的技能](skills.md)。
+2. 勾选需要的技能。下图为「工程助手」选中了三项，`release-review` 显示的是当前发布的 v2。
+3. 点击「保存」，核对增减清单后确认。刷新客户端的工具目录或重新连接。该授权可以读取所选技能的全部文件，后续会跟随新发布的版本。
+
+![工程助手的 API 令牌选中了 release-review、incident-summary 和 api-reference](../images/console/zh-CN/v0.5.18-client-skills.png)
+
+只调整一个技能时，也可以从「工作台 → Skills → 授权给客户端」添加或撤销它。其他技能和工具范围保持不变。工具发现偏好不会自动授予技能访问权。
 
 更改外部授权的 Client ID 会清空关联的 Skills。「工具范围有变，Skills 可用」表示普通工具范围已部分或全部失效，但技能访问仍可用。可在「选择 Skills」中单独撤销某项授权。刷新客户端缓存不会授予 OAuth 权限。
+
+## 统一个人入口
 
 管理员为你授权[互联节点](node-links.md)提供的 MCP 后，在这里与本地服务一起选择。确认前核对来源节点名称和服务 ID。只需在客户端连接的 Gate 上拥有账号和令牌。旧的跟随账号权限的 API 令牌仍只使用本地服务。如需远程服务，可新建独立令牌，或将旧令牌切换为独立范围并明确勾选需要的本地和远程服务。切换后无法恢复跟随账号模式。
 
@@ -38,7 +46,7 @@ Gate API 令牌的独立范围与 Gate 业务 OAuth 已实现持续授权。后�
 
 客户端设置只保存名称和接入地址，复制的配置不含 `tool_mode`。旧浏览器中保存的模式会在生成配置时移除。旧 URL 的 `tool_mode` 和 `X-Gate-Tool-Mode` 请求头均忽略，统一采用该授权设置；切换后须刷新客户端工具目录或重新连接。保存经过本人预览确认、CSRF、版本和原子审计；结果未知先刷新核对，禁止盲目重放。该设置不修改全局规则或 MCP 客户端插件配置，也不决定 MCP 客户端优先选择哪一个入口。
 
-实际本机合成验收截图：[每条授权独立模式](../images/console/continuous-authorization/runtime-discovery-per-authorization.png)、[模式弹窗](../images/console/continuous-authorization/runtime-discovery-editor.png)、[移除重复选项后的客户端设置](../images/console/continuous-authorization/runtime-client-settings-without-mode.png)。截图不代表线上部署或真实客户端缓存刷新。
+此前版本的本机合成验收记录包括[每条授权独立模式](../images/console/continuous-authorization/runtime-discovery-per-authorization.png)、[模式弹窗](../images/console/continuous-authorization/runtime-discovery-editor.png)、[移除重复选项后的客户端设置](../images/console/continuous-authorization/runtime-client-settings-without-mode.png)。截图不代表线上部署或真实客户端缓存刷新。
 
 ## 可编辑配额与安全保存
 

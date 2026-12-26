@@ -1,18 +1,21 @@
 # Lingshu Gate
 
-A self-hosted MCP gateway that connects tools, limits who can call them, and records what happened.
+A self-hosted MCP gateway. Connect multiple services through one endpoint, choose which tools and skills each client can access, and audit calls.
 
 [简体中文](README.zh-CN.md) · [Download 0.5.18](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.18) · [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Security](SECURITY.md)
 
-<img src="docs/images/console/en-US/v0.5.0-discovery.png" alt="Lingshu Gate 0.5.0: per-authorization pinned tools, logical groups and bounded text previews" width="1200">
+[Publish a skill](docs/skills.md) · [Grant client access](docs/my-authorizations.md) · [Set up online and automatic updates](docs/release-updates.md)
 
-*0.5.0 Console, captured at 2560×1440 with synthetic users and services. [Capture record](docs/images/console/v0.5.0-capture.json).*
+<img src="docs/images/console/en-US/v0.5.18-skills.png" alt="Skills library showing release-review v2 published, v3 awaiting publication and two assignments" width="1200">
+
+*Both assignments for `release-review` still read v2. Once you publish v3, both follow it. [Console 0.5.18 capture with synthetic data](docs/images/console/v0.5.18-capture.json).*
 
 ## Where Gate fits
 
-- **One controlled tool entry:** connect multiple MCP services, review and publish tools, then give each user or authorization a limited view through one `/mcp` endpoint.
-- **Connect existing services:** reach private HTTP MCPs through an explicitly configured connector, or expose selected operations from a local OpenAPI snapshot. Use native Gate for trusted local stdio and project delivery.
-- **Operate with evidence:** inspect invocation decisions, constrain effective tool arguments and opt into Prometheus metrics or OTLP traces.
+- **Manage tools centrally.** Connect MCP services, review and publish their tools, then grant each client access through one `/mcp` endpoint.
+- **Share working instructions.** Package a guide and its supporting files as a skill. Choose which clients can read it. Gate never runs scripts from the package.
+- **Connect existing services.** Reach private HTTP MCPs through an explicitly configured connector or expose selected operations from a local OpenAPI snapshot. Use native Gate for trusted local stdio and project delivery.
+- **Review calls.** Inspect why Gate allowed or denied a call, constrain arguments and opt into Prometheus metrics or OTLP traces.
 
 ## Quick start
 
@@ -73,6 +76,9 @@ Check the successful audit, deny a write with an unchanged counter, reject an in
 - SQLite migration `0029_container_update` preserves the check proxy and leaves automatic updates off. Back up data, configuration and keys together before upgrading. Digest-pinned deployments continue to use manual upgrades.
 
 See [update settings](docs/release-updates.md), [backup and rollback](docs/releases.md), the [changelog](CHANGELOG.md) and the [bilingual release notes](packaging/release-notes.md).
+
+<details>
+<summary>Previous releases (0.5.10–0.5.17)</summary>
 
 ## 0.5.17 — Personal cloud skills, Console navigation and log redaction
 
@@ -140,6 +146,8 @@ See [Cloudflare Tunnel](docs/cloudflare-tunnel.md), [release update checks](docs
 If the main database file disappears after Gate starts, `GET /readyz` returns HTTP 503 without creating a replacement. The database check opens only an existing file and reads the baseline migration on one read-only connection. Normal startup, migrations and business writes keep their existing behavior.
 
 The check does not restore lost data or test whether the next write will succeed. See [operator guidance](docs/operations.md#sqlite-database-readiness).
+
+</details>
 
 ## Architecture overview
 
@@ -265,7 +273,7 @@ Native archives bundle Gate, not every project runtime. Downstream launch and bu
 - Automated checks use synthetic isolated environments. Real ChatGPT/OAuth, user Git/proxy and production upgrade acceptance remain separate. Platform packages and images are available only when the tagged release workflow actually publishes them.
 
 - [Cloudflare Tunnel](docs/cloudflare-tunnel.md) — optional isolated cloudflared sidecar for private-origin publishing.
-- [Release update checks](docs/release-updates.md) — latest GitHub release discovery and per-check proxy selection.
+- [Online and automatic updates](docs/release-updates.md) covers the check proxy, native startup updates and host setup for Docker and Unraid.
 
 ## Documentation
 
