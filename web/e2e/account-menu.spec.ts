@@ -176,11 +176,12 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
         await page.goto('/#/servers')
         const account = page.getByRole('button', { name: locale === 'zh-CN' ? '账号菜单' : 'Account menu', exact: true })
         const menu = page.locator('.console-account-menu')
+        const docs = menu.getByRole('menuitem', { name: locale === 'zh-CN' ? /(?:^| )OpenAPI 文档$/ : /(?:^| )OpenAPI$/ })
         await expect(account).toHaveAttribute('aria-expanded', 'false')
         await page.evaluate(() => window.gateAccountFrameQueue.hold())
         await account.focus()
         await page.keyboard.press('Enter')
-        await expect(menu.getByRole('menuitem', { name: /(?:^| )OpenAPI$/ })).toHaveCount(1)
+        await expect(docs).toHaveCount(1)
         await expect(account).toHaveAttribute('aria-expanded', 'true')
         for (let frame = 0; frame < openFrames; frame++) {
           await page.evaluate(() => window.gateAccountFrameQueue.advance())
@@ -198,7 +199,7 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
         for (let frame = 0; frame < 3; frame++) {
           await page.evaluate(() => window.gateAccountFrameQueue.advance())
         }
-        await expect(menu.getByRole('menuitem', { name: /(?:^| )OpenAPI$/ })).toBeFocused()
+        await expect(docs).toBeFocused()
         await page.keyboard.press('Escape')
         await expect(account).toBeFocused()
       })
