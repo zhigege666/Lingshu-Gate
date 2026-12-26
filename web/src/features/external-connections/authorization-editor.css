@@ -13,8 +13,9 @@
 .authorization-mcp-editor { display: flex; flex-direction: column; gap: var(--panel-gap); min-width: 0; }
 .authorization-mcp-editor .ant-radio-group { display: flex; flex-wrap: wrap; gap: var(--control-gap); }
 .authorization-mcp-editor .ant-radio-wrapper { margin-inline-end: 0; }
-.authorization-toolbar, .authorization-current-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--control-gap); }
-.authorization-toolbar > .ant-input-affix-wrapper { max-width: 320px; }
+.authorization-toolbar, .authorization-current-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.authorization-toolbar { padding: var(--space-3) var(--space-4); border: 1px solid hsl(var(--border)); border-radius: var(--radius-panel); background: hsl(var(--card)); box-shadow: var(--shadow-card); }
+.authorization-toolbar > .ant-input-affix-wrapper { width: clamp(220px, 24vw, 320px); max-width: 100%; }
 .authorization-current-actions .ant-btn { min-height: var(--control-height-sm); }
 .authorization-bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--control-gap); }
 .authorization-bulk-label { font-size: 12px; color: hsl(var(--muted-foreground)); font-weight: 500; white-space: nowrap; }
@@ -53,6 +54,13 @@
 .my-authorizations-page .ant-spin-container,
 .my-authorizations-page .ant-table,
 .my-authorizations-page .ant-table-container { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 0 1 auto; }
+.my-authorizations-page .ant-table-wrapper {
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius-panel);
+  background: hsl(var(--card));
+  box-shadow: var(--shadow-card);
+}
 .my-authorizations-page .ant-table-header,
 .my-authorizations-page .ant-table-pagination { flex-shrink: 0; }
 .my-authorizations-page .ant-table-body { flex: 0 1 auto; min-height: 0; max-height: none !important; overflow-y: auto !important; }

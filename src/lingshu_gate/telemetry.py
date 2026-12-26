@@ -44,8 +44,7 @@ _export_http: ContextVar[bool] = ContextVar("gate_export_http", default=False)
 
 class _ExportHttpLogFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
-        # urllib3 can log remote malformed headers before requests returns.
-        # This affects only this exporter request's context, not business HTTP.
+        # 仅过滤当前导出器解析环境请求头和处理采集端响应时的日志，保留业务日志。
         return not _export_http.get()
 
 
@@ -175,7 +174,8 @@ def _standard_provider(config: TelemetryConfig, state: _ExportState) -> tuple[An
         fixed_headers["Authorization"] = "Bearer " + secret_file(config.otlp_token_file)
     verify: bool | str = str(config.otlp_ca_file) if config.otlp_ca_file else True
     owner_pid = os.getpid()
-    for name in ("urllib3.connection", "urllib3.connectionpool", "urllib3.poolmanager", "urllib3.response", "urllib3.util.retry"):
+    for name in ("opentelemetry.util.re", "urllib3.connection", "urllib3.connectionpool", "urllib3.poolmanager",
+                 "urllib3.response", "urllib3.util.retry"):
         logging.getLogger(name).addFilter(_export_log_filter)
 
     class RestrictedSession(requests.Session):
@@ -195,10 +195,13 @@ def _standard_provider(config: TelemetryConfig, state: _ExportState) -> tuple[An
             self._closed.set()
             super().close()
 
-        def post(self, url: Any, data: Any = None, json: Any = None, **kwargs: Any) -> Any:
+        # OpenTelemetry 1.45 的 HTTP 传输直接调用 request，不再经过 post。
+        def request(self, method: Any, url: Any, *args: Any, **kwargs: Any) -> Any:
+            if method != "POST" or args:
+                raise requests.RequestException("otlp_request_invalid")
             token = _export_http.set(True)
             try:
-                return self._post(url, data, **kwargs)
+                return self._post(url, **kwargs)
             finally:
                 _export_http.reset(token)
 
@@ -208,11 +211,13 @@ def _standard_provider(config: TelemetryConfig, state: _ExportState) -> tuple[An
             self.cookies.clear()
             self.headers.clear()
             self.headers.update(fixed_headers)
+            # SDK 可将环境中的客户端证书写入会话。请求级 cert=None 会继承它。
+            self.cert = None
             try:
                 timeout = max(0.001, min(float(kwargs.get("timeout", 2.0)), 2.0))
                 if state.closed or self._closed.is_set() or os.getpid() != owner_pid:
                     raise requests.RequestException("otlp_export_closed")
-                response = super().post(config.otlp_endpoint, data=data, timeout=timeout, verify=verify, cert=None,
+                response = super().request("POST", config.otlp_endpoint, data=data, timeout=timeout, verify=verify,
                     proxies={}, stream=True, allow_redirects=False)
                 try:
                     status = response.status_code
@@ -231,9 +236,14 @@ def _standard_provider(config: TelemetryConfig, state: _ExportState) -> tuple[An
                 self.cookies.clear()
 
     noop_meter = NoOpMeterProvider()
-    exporter = OTLPSpanExporter(endpoint=config.otlp_endpoint, headers=dict(fixed_headers), timeout=2.0,
-        compression=Compression.NoCompression, session=RestrictedSession(), meter_provider=noop_meter,
-        certificate_file=str(config.otlp_ca_file) if config.otlp_ca_file else None)
+    # SDK 即使收到显式请求头，也会解析环境请求头并在格式错误时记录原值。
+    token = _export_http.set(True)
+    try:
+        exporter = OTLPSpanExporter(endpoint=config.otlp_endpoint, headers=dict(fixed_headers), timeout=2.0,
+            compression=Compression.NoCompression, session=RestrictedSession(), meter_provider=noop_meter,
+            certificate_file=str(config.otlp_ca_file) if config.otlp_ca_file else None)
+    finally:
+        _export_http.reset(token)
     exporter_closed = threading.Event()
 
     class CountedExporter(SpanExporter):

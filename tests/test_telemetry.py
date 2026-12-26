@@ -218,6 +218,41 @@ def test_real_otlp_parent_privacy_fixed_resource_and_no_ambient_destination(tmp_
         assert all("Cookie" not in item["headers"] for item in state["requests"])
 
 
+@pytest.mark.parametrize("variable", ["OTEL_EXPORTER_OTLP_TRACES_HEADERS", "OTEL_EXPORTER_OTLP_HEADERS"])
+def test_exporter_does_not_log_or_forward_ambient_headers(variable, monkeypatch, caplog):
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", raising=False)
+    monkeypatch.setenv(variable, "Authorization: Basic synthetic-log-marker,Cookie=synthetic-cookie-marker")
+    with collector() as (endpoint, state), tracing(endpoint) as service:
+        assert service.status()["traces_ready"]
+        logging.getLogger("opentelemetry.util.re").warning("unrelated-header-log")
+        emit(service)
+        wait_until(lambda: service.status()["export_accepted_spans"] == 1)
+        assert len(state["requests"]) == 1
+        headers = {key.lower(): value for key, value in state["requests"][0]["headers"].items()}
+        assert "authorization" not in headers and "cookie" not in headers
+        for marker in ("synthetic-log-marker", "synthetic-cookie-marker"):
+            assert marker not in caplog.text
+            assert marker not in str(headers)
+        assert "unrelated-header-log" in caplog.text
+
+
+def test_exporter_initialization_failure_restores_header_logging(monkeypatch, caplog):
+    from opentelemetry.exporter.otlp.proto.http import trace_exporter
+
+    header_logger = logging.getLogger("opentelemetry.util.re")
+
+    def fail_exporter(**kwargs):
+        header_logger.warning("synthetic-failure-marker")
+        raise ValueError("synthetic-failure-marker")
+
+    monkeypatch.setattr(trace_exporter, "OTLPSpanExporter", fail_exporter)
+    with tracing("http://127.0.0.1:1/v1/traces") as service:
+        assert service.status()["last_failure_code"] == "initialization_failed"
+        header_logger.warning("unrelated-header-log")
+        assert "synthetic-failure-marker" not in caplog.text
+        assert "unrelated-header-log" in caplog.text
+
+
 @pytest.mark.parametrize("response,accepted", [("redirect", False), ("malformed", True)])
 def test_collector_response_never_redirects_reads_unbounded_body_or_logs_private_text(response, accepted, caplog):
     caplog.set_level(logging.DEBUG)
@@ -259,6 +294,9 @@ def test_tls_certificate_verification_and_explicit_ca(tmp_path, monkeypatch):
             emit(service)
             wait_until(lambda: service.status()["failed_spans"] == 1)
             assert not state["requests"]
+        # 显式配置 CA 后也不能使用环境中的客户端证书或私钥。
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE", str(tmp_path / "unused-client.pem"))
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY", str(tmp_path / "unused-client.key"))
         with tracing(endpoint, otlp_ca_file=certificate) as service:
             emit(service)
             wait_until(lambda: service.status()["export_accepted_spans"] == 1)

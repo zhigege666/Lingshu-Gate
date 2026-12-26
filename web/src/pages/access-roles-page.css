@@ -1,13 +1,13 @@
 .access-roles-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start; }
 .access-roles-layout.with-details { grid-template-columns: minmax(0, 1fr) 320px; }
 .access-roles-directory { min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
-.access-roles-page .page-header-controls { flex-wrap: nowrap; gap: var(--space-2); border-bottom: 1px solid hsl(var(--border)); }
+.access-roles-page .page-header-controls { flex-wrap: nowrap; gap: var(--space-2); }
 .access-roles-page .page-header-toolbar { flex-basis: auto; }
-.access-role-tabs { display: flex; gap: var(--space-2); min-height: 44px; }
-.access-role-tabs button { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-bottom: 2px solid transparent; font-size: 14px; font-weight: 600; white-space: nowrap; }
-.access-role-tabs button[aria-selected="true"] { color: hsl(var(--primary)); border-bottom-color: hsl(var(--primary)); }
+.access-role-tabs { display: inline-flex; gap: var(--space-1); padding: var(--space-1); border: 1px solid hsl(var(--border) / .85); border-radius: var(--radius-control); background: hsl(var(--surface-inset)); }
+.access-role-tabs button { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); min-height: 30px; border-radius: var(--radius-pill); border: 0; font-size: 13px; font-weight: 500; color: hsl(var(--muted-foreground)); white-space: nowrap; transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease); }
+.access-role-tabs button[aria-selected="true"] { background: hsl(var(--card)); color: hsl(var(--foreground)); font-weight: 600; box-shadow: var(--shadow-nav-active); }
 .access-role-tabs button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -3px; }
-.access-role-tabs button span { padding: 0 var(--space-1); border-radius: 4px; background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); font-size: 11px; }
+.access-role-tabs button span { padding: 0 var(--space-1-5); border-radius: var(--radius-pill); background: hsl(var(--surface-inset)); color: hsl(var(--muted-foreground)); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11px; }
 .access-role-filters { margin-bottom: var(--space-4); flex-wrap: wrap; }
 .access-role-filters .page-toolbar-search { min-width: min(100%, 300px); flex: 1 1 300px; flex-wrap: wrap; }
 .access-role-filters .page-toolbar-search > .ant-input-affix-wrapper { flex: 1 1 180px; min-width: min(100%, 180px); }
@@ -33,10 +33,10 @@
 .access-role-status[data-enabled="true"] { color: hsl(var(--success)); }
 .access-role-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .access-role-count { margin-top: var(--space-3); color: hsl(var(--muted-foreground)); font-size: 12px; }
-.access-role-tip { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--accent)); font-size: 12px; color: hsl(var(--foreground)); }
+.access-role-tip { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid hsl(var(--primary) / .22); border-left: 3px solid hsl(var(--primary)); border-radius: var(--radius-panel); background: hsl(var(--primary) / .05); font-size: 12.5px; color: hsl(var(--foreground)); }
 .access-role-tip > svg { width: 18px; height: 18px; flex-shrink: 0; color: hsl(var(--primary)); }
 .access-role-tip button { margin-left: auto; color: hsl(var(--foreground)); }
-.access-role-detail { position: sticky; top: 88px; min-width: 0; max-height: calc(100dvh - 108px); overflow-y: auto; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); padding: 0 var(--panel-padding) var(--panel-padding); }
+.access-role-detail { position: sticky; top: 80px; min-width: 0; max-height: calc(100dvh - 104px); overflow-y: auto; border: 1px solid hsl(var(--border)); border-radius: var(--radius-panel); background: hsl(var(--card)); box-shadow: var(--shadow-card); padding: 0 var(--panel-padding) var(--panel-padding); }
 .access-role-detail-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) 0; border-bottom: 1px solid hsl(var(--border)); }
 .access-role-detail-header h2 { font-size: 16px; font-weight: 600; }
 .access-role-detail-content { min-width: 0; }
@@ -57,7 +57,7 @@
 .access-role-detail-section li small { display: block; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
 .access-editor-fields { display: flex; min-width: 0; flex-direction: column; gap: var(--space-4); padding-bottom: var(--space-1); }
 .access-permission-groups { min-width: 0; }
-.access-permission-group { min-width: 0; border: 1px solid hsl(var(--border)); border-radius: 6px; padding: var(--space-2) var(--space-3) var(--space-3); }
+.access-permission-group { min-width: 0; border: 1px solid hsl(var(--border)); border-radius: var(--radius-control); background: hsl(var(--muted) / .45); padding: var(--space-2) var(--space-3) var(--space-3); }
 .access-permission-group > legend { padding-inline: var(--space-1); font-size: 12px; font-weight: 600; color: hsl(var(--muted-foreground)); }
 .access-permission-choice { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); padding-block: var(--space-1); }
 .access-permission-choice > span { min-width: 0; overflow-wrap: anywhere; }

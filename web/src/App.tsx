@@ -496,6 +496,10 @@ export default function App() {
             </CommandGroup>
           ))}
         </CommandList>
+        <div className="flex items-center justify-between border-t border-border/80 bg-muted/50 px-3 py-2 text-[11px] text-muted-foreground">
+          <span>{locale === "zh-CN" ? "↑↓ 移动 · Enter 打开 · Esc 关闭" : "↑↓ Navigate · Enter Open · Esc Close"}</span>
+          <span className="font-mono">Ctrl K</span>
+        </div>
       </CommandDialog>
       </Suspense></RouteErrorBoundary>}
 

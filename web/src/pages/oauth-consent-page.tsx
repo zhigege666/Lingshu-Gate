@@ -197,7 +197,10 @@ export function OAuthConsentPage() {
 
   return <main className="oauth-public">
     <header className="oauth-public-header">
-      <div className="oauth-public-brand"><strong>Lingshu Gate</strong><span className="oauth-header-divider" aria-hidden="true">/</span><h1>{zh ? "授权连接" : "Authorize connection"}</h1></div>
+      <div className="oauth-public-brand">
+        <span className="console-brand-mark" aria-hidden="true"><img src="/lingshu-gate-icon.svg" alt="" className="size-5 object-contain" /></span>
+        <strong>Lingshu Gate</strong><span className="oauth-header-divider" aria-hidden="true">/</span><h1>{zh ? "授权连接" : "Authorize connection"}</h1>
+      </div>
       <div className="oauth-header-controls">
         <Button size="small" aria-label={theme === "dark" ? (zh ? "切换为浅色主题" : "Switch to light theme") : (zh ? "切换为深色主题" : "Switch to dark theme")} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? (zh ? "浅色主题" : "Light") : (zh ? "深色主题" : "Dark")}</Button>
         <Radio.Group aria-label={zh ? "界面语言" : "Interface language"} value={locale} onChange={event => setLocale(event.target.value)} options={[{ value: "zh-CN", label: "中文" }, { value: "en-US", label: "English" }]} />

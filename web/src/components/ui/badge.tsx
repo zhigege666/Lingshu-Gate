@@ -2,15 +2,15 @@ import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
-const badgeVariants = cva("inline-flex items-center gap-1 whitespace-nowrap [&>svg]:size-3.5 [&>svg]:shrink-0 rounded-full border px-3 py-0.5 text-xs font-semibold transition-colors", {
+const badgeVariants = cva("gate-badge inline-flex items-center gap-1.5 whitespace-nowrap [&>svg]:size-3.5 [&>svg]:shrink-0 rounded-[var(--radius-pill)] border px-2 py-0.5 text-[12px] font-medium leading-[1.35] transition-colors", {
   variants: {
     variant: {
       default: "border-transparent bg-primary text-primary-foreground",
-      secondary: "border-transparent bg-secondary text-secondary-foreground",
-      outline: "border-border text-foreground",
-      success: "border-success/30 bg-success/10 text-emerald-700 dark:text-emerald-400",
-      warning: "border-warning/30 bg-warning/10 text-amber-800 dark:text-amber-300",
-      danger: "border-destructive/30 bg-destructive/10 text-red-700 dark:text-red-400",
+      secondary: "border-border/80 bg-secondary text-secondary-foreground",
+      outline: "border-border bg-card/60 text-foreground",
+      success: "border-success/25 bg-success/10 text-[hsl(var(--success))]",
+      warning: "border-warning/30 bg-warning/10 text-[hsl(var(--warning))]",
+      danger: "border-destructive/30 bg-destructive/10 text-[hsl(var(--destructive))]",
     },
   },
   defaultVariants: { variant: "secondary" },

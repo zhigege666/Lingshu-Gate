@@ -4,7 +4,11 @@
 
 Lingshu Gate release automation produces directly runnable native packages, a Docker Compose deployment bundle, and tagged-release offline Core images. Every published asset is covered by `SHA256SUMS` and a repository build-provenance attestation.
 
-The current source version is `0.5.17`. This release adds [personal cloud skills](skills.md), groups Console pages, updates [client authorizations](my-authorizations.md) and limits sensitive data in [invocation records](invocation-recording.md) and transport diagnostics. Runtime reporting, Python metadata, CLI and archive names use `src/lingshu_gate/_version.py`. See the [bilingual release notes](../packaging/release-notes.md), [configuration](configuration.md) and [release update checks](release-updates.md).
+The current source version is `0.5.18`. This release adds optional [container updates](release-updates.md), refines the Console and updates the telemetry exporter. Runtime reporting, Python metadata, CLI and archive names use `src/lingshu_gate/_version.py`. See the [bilingual release notes](../packaging/release-notes.md) and [configuration](configuration.md).
+
+## Upgrading to 0.5.18
+
+Stop Gate and [back up](deployment.md#backup) the database, full data directory, configuration and keys together. Start a single Core. SQLite migration `0029_container_update` adds a nullable next check time to the update settings and preserves the existing proxy. Automatic updates start disabled. Verify `/readyz` and the account menu. Restore the previous image or binary with its matching backup if rollback is required. Complete any missing earlier migration steps below.
 
 ## Upgrading to 0.5.17
 

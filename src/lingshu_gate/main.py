@@ -316,12 +316,15 @@ def create_app() -> FastAPI:
             )
             startup_state.mark_ready()
             retention_worker.start()
+            if auth_store.enabled:
+                container_updates.start()
             yield
         except BaseException as exc:
             startup_failed = True
             startup_state.mark_failed(exc)
             raise
         finally:
+            container_updates.stop()
             await retention_worker.stop()
             try:
                 if safe_network_executor is not None:
@@ -413,7 +416,10 @@ def create_app() -> FastAPI:
     state.health_service = health_service
     register_network_routes(app, network=network_settings_store, imports=git_import_service, auth=auth_store, access=access_store)
     register_node_link_routes(app, service=node_links, auth=auth_store, access=access_store)
-    register_release_update_routes(app, service=ReleaseUpdateService(database, network_settings_store, settings.version, observability_store), auth=auth_store, access=access_store)
+    container_updates = register_release_update_routes(
+        app, service=ReleaseUpdateService(database, network_settings_store, settings.version, observability_store),
+        auth=auth_store, access=access_store,
+    )
     app.state.retention_store = retention_store
     app.state.retention_worker = retention_worker
     register_retention_routes(app, store=retention_store, auth_store=auth_store,

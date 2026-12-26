@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.18
+
+- Fixed a render loop caused by repeated busy-state updates in System settings. Release checks now handle stale proxy choices, retries and post-update readiness.
+- Added opt-in manual and daily updates for Docker and Unraid. A same-origin administrator session confirms the action. Gate rechecks the immutable stable release and delegates replacement to a dedicated Watchtower instance. Core privileges stay unchanged. SQLite migration `0029_container_update` leaves automatic updates off.
+- Refined sign-in, the sidebar, account menu, dashboard and tables. Added node status filters and a fallback for copying fingerprints without clipboard access.
+- Updated OpenTelemetry to 1.45.2, setuptools to 84.1.0, Vite to 8.3.7 and Rolldown to 1.2.18. Adapted the OTLP HTTP transport to keep ambient client certificates out of requests and malformed environment headers out of logs.
+
 ## 0.5.17
 
 - Add a private library for scanned `SKILL.md`, folder and ZIP imports. Publish immutable versions and grant read access per business authorization. Both discovery modes on `/mcp` expose `gate_skill_search` and `gate_skill_read` only with a readable assignment. Disabling a skill removes its assignments.

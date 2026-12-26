@@ -4,7 +4,11 @@
 
 Lingshu Gate 发行自动化会生成可直接运行的原生包、Docker Compose 部署包，以及只在 Tag 发行提供的 Core 离线镜像。每个已发布资产都由 `SHA256SUMS` 和仓库 Build Provenance Attestation 覆盖。
 
-当前源码版本为 `0.5.17`。本版新增[个人云端 Skills](skills.md)，调整控制台分组和[客户端授权](my-authorizations.md)，并限制[调用记录](invocation-recording.md)和传输诊断中的敏感信息。运行时、Python 元数据、CLI 和归档名称统一使用 `src/lingshu_gate/_version.py`。参见[双语发行说明](../../packaging/release-notes.md)、[配置说明](configuration.md)和[版本更新检查](release-updates.md)。
+当前源码版本为 `0.5.18`。本版增加可选的[容器升级](release-updates.md)，改进控制台并更新遥测导出器。运行时、Python 元数据、CLI 和归档名称统一使用 `src/lingshu_gate/_version.py`。参见[双语发行说明](../../packaging/release-notes.md)和[配置说明](configuration.md)。
+
+## 升级到 0.5.18
+
+停止 Gate，对数据库、完整数据目录、配置和密钥做[一致备份](deployment.md#备份)。只启动一个 Core。SQLite 迁移 `0029_container_update` 在更新设置中增加可为空的下次检查时间，保留已有代理，自动升级默认关闭。核对 `/readyz` 和账号菜单中的运行版本。如需回退，恢复旧镜像或程序及其配套备份。跨版本升级时一并核对下方尚未应用的迁移。
 
 ## 升级到 0.5.17
 

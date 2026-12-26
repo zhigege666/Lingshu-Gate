@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools==84.0.0"]
+requires = ["setuptools==84.1.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -34,8 +34,8 @@ dependencies = [
   "jsonschema>=4.23,<5",
   "httpx2>=2.12,<3",
   "websockets>=15.0.1,<16",
-  "opentelemetry-sdk==1.44.0",
-  "opentelemetry-exporter-otlp-proto-http==1.44.0",
+  "opentelemetry-sdk==1.45.2",
+  "opentelemetry-exporter-otlp-proto-http==1.45.2",
   "requests>=2.32,<3",
 ]
 
@@ -58,11 +58,11 @@ dev = [
 release = [
   "packaging==26.3",
   "pyinstaller==6.22.3",
-  "setuptools==84.0.0",
+  "setuptools==84.1.0",
 ]
 
 [tool.uv]
-build-constraint-dependencies = ["setuptools==84.0.0"]
+build-constraint-dependencies = ["setuptools==84.1.0"]
 
 [tool.setuptools.dynamic]
 version = { attr = "lingshu_gate._version.__version__" }

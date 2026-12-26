@@ -41,7 +41,9 @@
   :root {
     color-scheme: light;
     /* Project dimensions. AntD reads the same scale in ConsoleDesignProvider. */
+    --space-0-5: 2px;
     --space-1: 4px;
+    --space-1-5: 6px;
     --space-2: 8px;
     --space-3: 12px;
     --space-4: 16px;
@@ -52,7 +54,8 @@
     --space-12: 48px;
     --page-padding-inline: var(--space-6);
     --page-padding-block: var(--space-5);
-    --content-max-width: 1680px;
+    --content-max-width: 1480px;
+    --content-wide-max-width: 1920px;
     --section-gap: var(--space-5);
     --panel-gap: var(--space-4);
     --panel-padding: var(--space-5);
@@ -67,6 +70,7 @@
     --form-label-width: 136px;
     --field-help-trigger-size: var(--space-6);
     --field-help-width: 360px;
+    --radius-pill: 6px;
     --radius-control: 8px;
     --radius-panel: 10px;
     --radius-dialog: 14px;
@@ -76,37 +80,44 @@
     --table-cell-padding-block: 10px;
     --table-cell-padding-compact: 8px;
     --table-row-height-compact: calc(var(--control-height-sm) + var(--table-cell-padding-compact) * 2 + 1px);
-    --table-header-height: 44px;
-    --action-primary: 220 80% 48%;
-    --background: 220 26% 96.5%;
+    --table-header-height: 40px;
+    /* Four-surface Precision Control Plane (Light · Alabaster) */
+    --action-primary: 224 72% 49%;
+    --background: 220 27% 96%;
     --foreground: 222 47% 11%;
     --card: 0 0% 100%;
     --card-foreground: 222 47% 11%;
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 11%;
-    --primary: 220 80% 48%;
+    --primary: 224 72% 49%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 220 18% 95%;
-    --secondary-foreground: 222 40% 20%;
-    --muted: 220 20% 94%;
-    --muted-foreground: 220 11% 44%;
-    --accent: 218 82% 95%;
-    --accent-foreground: 220 76% 44%;
-    --destructive: 4 76% 42%;
+    --secondary: 218 24% 94%;
+    --secondary-foreground: 222 40% 18%;
+    --muted: 216 33% 97.5%;
+    --muted-foreground: 215 16% 44%;
+    --surface-inset: 217 28% 95%;
+    --accent: 221 82% 95%;
+    --accent-foreground: 224 70% 42%;
+    --destructive: 0 67% 46%;
     --destructive-foreground: 0 0% 100%;
-    --success: 142 72% 29%;
+    --success: 160 79% 27%;
     --success-foreground: 0 0% 100%;
-    --warning: 35 92% 33%;
+    --warning: 30 90% 32%;
     --warning-foreground: 0 0% 100%;
     /* Structure stays quieter than editable control boundaries. Keep in sync
        with colorBorderSecondary/colorSplit and colorBorder in the provider. */
-    --border: 216 20% 89%;
-    --input: 215 16% 74%;
-    --ring: 220 86% 56%;
-    --sidebar: 220 24% 98.5%;
-    --sidebar-foreground: 218 37% 17%;
-    --sidebar-muted: 215 16% 45%;
-    --sidebar-accent: 218 85% 94%;
+    --border: 218 24% 88%;
+    --input: 216 20% 76%;
+    --ring: 224 76% 54%;
+    --sidebar: 215 33% 94%;
+    --sidebar-foreground: 220 39% 16%;
+    --sidebar-muted: 215 17% 43%;
+    --sidebar-accent: 0 0% 100%;
+    --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 1px rgb(15 23 42 / 0.02);
+    --shadow-card-hover: 0 6px 18px rgb(15 23 42 / 0.06), 0 1px 3px rgb(15 23 42 / 0.04);
+    --shadow-elevated: 0 18px 48px rgb(15 23 42 / 0.14), 0 4px 12px rgb(15 23 42 / 0.06);
+    --shadow-nav-active: 0 1px 3px rgb(15 23 42 / 0.08), 0 0 0 1px rgb(203 213 225 / 0.55);
+    --card-inner-highlight: transparent;
     --radius: 0.5rem;
     --motion-fast: 120ms;
     --motion-normal: 180ms;
@@ -115,33 +126,41 @@
 
   .dark {
     color-scheme: dark;
-    --background: 222 28% 7%;
-    --foreground: 214 40% 93%;
-    --card: 221 24% 11.5%;
-    --card-foreground: 214 40% 93%;
-    --popover: 221 23% 15%;
-    --popover-foreground: 214 40% 93%;
-    --primary: 217 92% 62%;
+    /* Four-surface Precision Control Plane (Dark · Graphite) */
+    --action-primary: 219 84% 54%;
+    --background: 218 38% 6%;
+    --foreground: 215 44% 94%;
+    --card: 218 36% 12%;
+    --card-foreground: 215 44% 94%;
+    --popover: 218 32% 15.5%;
+    --popover-foreground: 215 44% 94%;
+    --primary: 219 100% 65%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 220 21% 17%;
-    --secondary-foreground: 214 40% 93%;
-    --muted: 220 22% 14.5%;
-    --muted-foreground: 215 18% 64%;
-    --accent: 218 34% 18%;
-    --accent-foreground: 213 90% 78%;
+    --secondary: 218 28% 17%;
+    --secondary-foreground: 215 44% 94%;
+    --muted: 219 42% 9.5%;
+    --muted-foreground: 215 22% 65%;
+    --surface-inset: 219 42% 8.5%;
+    --accent: 219 38% 19%;
+    --accent-foreground: 215 95% 80%;
     --destructive: 353 96% 82%;
     --destructive-foreground: 353 65% 15%;
-    --success: 142 69% 58%;
-    --success-foreground: 142 72% 10%;
+    --success: 158 64% 52%;
+    --success-foreground: 160 72% 10%;
     --warning: 45 97% 56%;
     --warning-foreground: 35 92% 10%;
-    --border: 218 20% 21%;
-    --input: 217 18% 30%;
-    --ring: 217 92% 62%;
-    --sidebar: 222 25% 9%;
-    --sidebar-foreground: 214 40% 93%;
-    --sidebar-muted: 215 18% 63%;
-    --sidebar-accent: 218 38% 18%;
+    --border: 217 24% 21%;
+    --input: 217 22% 30%;
+    --ring: 219 100% 65%;
+    --sidebar: 219 39% 8.5%;
+    --sidebar-foreground: 215 44% 94%;
+    --sidebar-muted: 215 20% 63%;
+    --sidebar-accent: 218 34% 16%;
+    --shadow-card: 0 1px 0 inset rgb(255 255 255 / 0.045), 0 1px 2px rgb(0 0 0 / 0.35);
+    --shadow-card-hover: 0 1px 0 inset rgb(255 255 255 / 0.07), 0 8px 24px rgb(0 0 0 / 0.4);
+    --shadow-elevated: 0 24px 64px rgb(0 0 0 / 0.55), 0 0 0 1px rgb(148 163 184 / 0.14);
+    --shadow-nav-active: 0 1px 0 inset rgb(255 255 255 / 0.06), 0 0 0 1px hsl(219 100% 65% / 0.28);
+    --card-inner-highlight: rgb(255 255 255 / 0.045);
   }
 
   * { border-color: hsl(var(--border)); }
@@ -149,12 +168,12 @@
     min-height: 100vh;
     background: hsl(var(--background));
     color: hsl(var(--foreground));
-    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif;
+    font-family: "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     font-size: 14px;
     line-height: 1.5;
   }
-  code, pre, textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+  code, pre, textarea { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
 }
 
 @layer base {
@@ -186,4 +205,188 @@
   .field-help-popup { max-width: min(calc(var(--field-help-width) + var(--space-6)), calc(100vw - var(--dialog-edge) * 2 - var(--space-4))); }
   .field-help-content { max-width: min(var(--field-help-width), calc(100vw - var(--dialog-edge) * 2 - var(--space-10))); max-height: min(var(--field-help-width), 60dvh); overflow-y: auto; overflow-wrap: anywhere; white-space: normal; font-size: 14px; line-height: 1.5; }
   .field-help-content > * + * { margin-top: var(--space-2); }
+
+  /* Shared Precision Control Plane utility classes */
+  .gate-dialog { box-shadow: var(--shadow-elevated); border-color: hsl(var(--border)); }
+  .gate-surface-card {
+    border: 1px solid hsl(var(--border));
+    border-radius: var(--radius-panel);
+    background: hsl(var(--card));
+    box-shadow: var(--shadow-card);
+  }
+  .gate-table-card {
+    overflow: hidden;
+    border: 1px solid hsl(var(--border));
+    border-radius: var(--radius-panel);
+    background: hsl(var(--card));
+    box-shadow: var(--shadow-card);
+  }
+  .gate-code-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 1px 6px;
+    border: 1px solid hsl(var(--border) / .85);
+    border-radius: var(--radius-pill);
+    background: hsl(var(--surface-inset));
+    color: hsl(var(--muted-foreground));
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11.5px;
+    line-height: 1.45;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .gate-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border: 1px solid hsl(var(--border));
+    border-radius: var(--radius-pill);
+    background: hsl(var(--secondary));
+    color: hsl(var(--secondary-foreground));
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.35;
+    white-space: nowrap;
+  }
+  .gate-status-dot {
+    width: 6px;
+    height: 6px;
+    flex-shrink: 0;
+    border-radius: 999px;
+    background: currentColor;
+  }
+  .gate-status-pill[data-tone="success"] {
+    border-color: hsl(var(--success) / .28);
+    background: hsl(var(--success) / .1);
+    color: hsl(var(--success));
+  }
+  .gate-status-pill[data-tone="warning"] {
+    border-color: hsl(var(--warning) / .3);
+    background: hsl(var(--warning) / .1);
+    color: hsl(var(--warning));
+  }
+  .gate-status-pill[data-tone="danger"] {
+    border-color: hsl(var(--destructive) / .3);
+    background: hsl(var(--destructive) / .1);
+    color: hsl(var(--destructive));
+  }
+  .gate-status-pill[data-tone="info"] {
+    border-color: hsl(var(--primary) / .28);
+    background: hsl(var(--primary) / .1);
+    color: hsl(var(--primary));
+  }
+  .gate-status-pill[data-pulse="true"] .gate-status-dot {
+    box-shadow: 0 0 0 3px currentColor;
+    animation: gate-dot-pulse 2.2s ease-in-out infinite;
+  }
+  @keyframes gate-dot-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 hsl(var(--success) / .45); }
+    50% { box-shadow: 0 0 0 4px hsl(var(--success) / 0); }
+  }
+  .gate-table-empty-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    margin: 0 auto var(--space-3);
+    border: 1px solid hsl(var(--border));
+    border-radius: 12px;
+    background: hsl(var(--surface-inset));
+    color: hsl(var(--muted-foreground));
+  }
+
+  /* AntD <-> shadcn unified surface bridge */
+  .ant-table-wrapper .ant-table {
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+    background: hsl(var(--card));
+  }
+  .ant-table-wrapper .ant-table-thead > tr > th,
+  .ant-table-wrapper .ant-table-thead > tr > td {
+    height: var(--table-header-height);
+    padding-block: 0;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    background: hsl(var(--muted) / .9);
+    color: hsl(var(--muted-foreground));
+    border-bottom: 1px solid hsl(var(--border));
+  }
+  .ant-table-wrapper .ant-table-thead > tr > th::before {
+    display: none;
+  }
+  .ant-table-wrapper .ant-table-tbody > tr > td {
+    border-bottom-color: hsl(var(--border) / .78);
+  }
+  .ant-table-wrapper .ant-table-container {
+    border-radius: var(--radius-panel);
+  }
+  .ant-table-wrapper .ant-table-pagination.ant-pagination {
+    margin: var(--space-3) var(--space-4);
+  }
+  .ant-tag {
+    border-radius: var(--radius-pill);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.45;
+    padding: 1px 8px;
+  }
+  .ant-tag-success {
+    border-color: hsl(var(--success) / .28);
+    background: hsl(var(--success) / .1);
+    color: hsl(var(--success));
+  }
+  .ant-tag-warning, .ant-tag-orange {
+    border-color: hsl(var(--warning) / .3);
+    background: hsl(var(--warning) / .1);
+    color: hsl(var(--warning));
+  }
+  .ant-tag-error {
+    border-color: hsl(var(--destructive) / .3);
+    background: hsl(var(--destructive) / .1);
+    color: hsl(var(--destructive));
+  }
+  .ant-tag-processing {
+    border-color: hsl(var(--primary) / .28);
+    background: hsl(var(--primary) / .1);
+    color: hsl(var(--primary));
+  }
+  .ant-alert {
+    border-radius: var(--radius-panel);
+  }
+  .ant-card {
+    border-color: hsl(var(--border));
+    box-shadow: var(--shadow-card);
+  }
+  .ant-input-affix-wrapper,
+  .ant-input:not(textarea),
+  .ant-select-selector {
+    border-radius: var(--radius-control);
+  }
+  .ant-segmented {
+    background: hsl(var(--surface-inset));
+    border: 1px solid hsl(var(--border) / .75);
+    border-radius: var(--radius-control);
+    padding: 3px;
+  }
+  .ant-segmented .ant-segmented-item-selected {
+    box-shadow: var(--shadow-nav-active);
+    border-radius: var(--radius-pill);
+  }
+  .ant-collapse {
+    border-radius: var(--radius-panel);
+    border-color: hsl(var(--border));
+    background: hsl(var(--card));
+    box-shadow: var(--shadow-card);
+  }
+  .ant-tabs .ant-tabs-tab {
+    font-weight: 500;
+  }
+  .ant-tabs .ant-tabs-tab-active .ant-tabs-tab-btn {
+    font-weight: 600;
+  }
 }

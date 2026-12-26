@@ -20,7 +20,7 @@
 .tool-review-table th:last-child, .tool-review-table td:last-child {
   width: 112px; min-width: 112px; max-width: 112px;
   position: sticky; right: 0; background: hsl(var(--card));
-  box-shadow: -1px 0 hsl(var(--border));
+  box-shadow: -8px 0 12px -10px rgb(15 23 42 / 0.16), -1px 0 hsl(var(--border) / .85);
 }
 .tool-review-table td:last-child { z-index: 1; }
 .tool-review-table th:last-child { z-index: 3; }
@@ -34,7 +34,7 @@
 @media (min-width: 1024px) {
   .tool-review-table th:nth-child(7), .tool-review-table td:nth-child(7) {
     position: sticky; right: 112px; background: hsl(var(--card));
-    box-shadow: -1px 0 hsl(var(--border));
+    box-shadow: -8px 0 12px -10px rgb(15 23 42 / 0.14), -1px 0 hsl(var(--border) / .85);
   }
   .tool-review-table td:nth-child(7) { z-index: 1; }
   .tool-review-table th:nth-child(7) { z-index: 3; }

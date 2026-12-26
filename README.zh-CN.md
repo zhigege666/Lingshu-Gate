@@ -2,7 +2,7 @@
 
 自托管 MCP 网关：连接工具，限定谁可以调用，并记录调用结果。
 
-[English](README.md) · [下载 0.5.17](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.17) · [开始使用](docs/zh-CN/getting-started.md) · [文档](docs/zh-CN/README.md) · [安全](SECURITY.zh-CN.md)
+[English](README.md) · [下载 0.5.18](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.18) · [开始使用](docs/zh-CN/getting-started.md) · [文档](docs/zh-CN/README.md) · [安全](SECURITY.zh-CN.md)
 
 <img src="docs/images/console/zh-CN/v0.5.0-discovery.png" alt="Lingshu Gate 0.5.0：每条授权的固定工具、逻辑组和有界文本预览" width="1200">
 
@@ -30,7 +30,7 @@
 
 ### 已发布 Docker 本机试用
 
-校验并解压 `lingshu-gate-v0.5.17-docker-compose.tar.gz`，进入该目录后执行：
+校验并解压 `lingshu-gate-v0.5.18-docker-compose.tar.gz`，进入该目录后执行：
 
 ```bash
 cp .env.quickstart.example .env.quickstart
@@ -64,6 +64,15 @@ uv run lingshu-gate
 [内置 demo 流程](docs/zh-CN/first-call.md)不需要外部服务账号或桌面 MCP 客户端。启动独立内存 demo，在 Gate 中接入，审核并发布三个工具，创建独立只读调用者，再使用实际返回的引用和修订完成 `tools/list → gate_catalog_search → gate_tool_describe → gate_tool_invoke`。
 
 核对成功审计、写入拒绝且计数不变、错误修订拒绝、demo 停止/恢复和调用者撤销。Gate 启动、工具发现、分类确认、发布分别进行；访问仍须同时满足资源权限和 token scope。
+
+## 0.5.18 — 容器在线升级、自动升级与控制台改进
+
+- 在「系统设置 → 版本更新」对比运行版本和最新正式版，选择检查代理，查看发行说明。管理员接入专用 Watchtower 后可手动升级 Docker 或 Unraid 上的 Gate，也可开启每天一次的自动升级。
+- 优化登录页、导航、仪表盘和表格。侧栏支持折叠，账号菜单始终提供完整运行版本。节点互联支持按状态筛选和复制本机指纹。
+- 更新 OpenTelemetry、setuptools、Vite 和 Rolldown，限制遥测导出器使用的请求头、证书和日志内容。
+- SQLite 迁移 `0029_container_update` 保留检查代理，默认关闭自动升级。升级前一致备份数据、配置和密钥。固定摘要部署继续手动升级。
+
+参见[升级设置](docs/zh-CN/release-updates.md)、[备份和回退](docs/zh-CN/releases.md)、[更新记录](CHANGELOG.zh-CN.md)和[双语发行说明](packaging/release-notes.md)。
 
 ## 0.5.17 — 个人云端 Skills、控制台分组与日志脱敏
 

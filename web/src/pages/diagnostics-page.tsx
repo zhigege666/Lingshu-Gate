@@ -38,7 +38,7 @@ export function DiagnosticsPage({ diagnostics, loadError, t, busy, onRefreshDiag
       <Card>
         <CardContent className="overflow-x-auto p-3 md:p-4">
           {loadError && !diagnostics && <Alert variant="destructive" className="mb-3"><AlertDescription className="flex flex-wrap items-center justify-between gap-2"><span>{loadError}</span><Button size="sm" variant="outline" disabled={busy} onClick={() => void onRefreshDiagnostics()}>{t("retry")}</Button></AlertDescription></Alert>}
-          <Table><TableHeader><TableRow><TableHead>{t("check")}</TableHead><TableHead>{t("status")}</TableHead><TableHead>{t("detail")}</TableHead></TableRow></TableHeader><TableBody>{filteredChecks.length === 0 ? <TableEmptyRow colSpan={3} title={busy && !diagnostics ? t("loadingData") : loadError && !diagnostics ? t("error") : diagnostics ? query.trim() ? t("noMatchingRecords") : t("noData") : t("waiting")} /> : filteredChecks.map((check) => <TableRow key={check.name} className="cursor-pointer" onClick={() => setSelectedCheck(check)}><TableCell className="font-medium"><button type="button" className="text-left underline underline-offset-4" onClick={e => { e.stopPropagation(); setSelectedCheck(check) }}>{check.name}</button></TableCell><TableCell>{statusBadge(check.ok ? "ok" : check.severity, t)}</TableCell><TableCell className="max-w-md truncate text-muted-foreground" title={check.detail}>{check.detail}</TableCell></TableRow>)}</TableBody></Table>
+          <Table><TableHeader><TableRow><TableHead>{t("check")}</TableHead><TableHead>{t("status")}</TableHead><TableHead>{t("detail")}</TableHead></TableRow></TableHeader><TableBody>{filteredChecks.length === 0 ? <TableEmptyRow colSpan={3} title={busy && !diagnostics ? t("loadingData") : loadError && !diagnostics ? t("error") : diagnostics ? query.trim() ? t("noMatchingRecords") : t("noData") : t("waiting")} /> : filteredChecks.map((check) => <TableRow key={check.name} className={`cursor-pointer${!check.ok ? " border-l-[3px] border-l-[hsl(var(--destructive))] bg-[hsl(var(--destructive)/.03)]" : ""}`} onClick={() => setSelectedCheck(check)}><TableCell className="font-mono text-xs font-semibold"><button type="button" className="text-left underline-offset-4 hover:text-primary hover:underline" onClick={e => { e.stopPropagation(); setSelectedCheck(check) }}>{check.name}</button></TableCell><TableCell>{statusBadge(check.ok ? "ok" : check.severity, t)}</TableCell><TableCell className="max-w-md truncate text-muted-foreground" title={check.detail}>{check.detail}</TableCell></TableRow>)}</TableBody></Table>
         </CardContent>
       </Card>
       <RuntimeEnvironmentCard t={t} busy={busy} onRefreshDiagnostics={onRefreshDiagnostics} />
@@ -87,8 +87,15 @@ function RuntimeEnvironmentCard({ t, busy, onRefreshDiagnostics }: { t: TFunctio
     <Card>
       <CardContent className="flex flex-col gap-3 p-3 md:p-4">
         {error ? <Alert variant="destructive"><AlertDescription className="flex flex-wrap items-center justify-between gap-2"><span>{t("runtimeEnvironment")}: {error}</span><Button size="sm" variant="outline" disabled={envBusy} onClick={() => void refresh()}>{t("retry")}</Button></AlertDescription></Alert> : null}
-        <details>
-          <summary className="cursor-pointer text-sm font-medium">{t("runtimeEnvironment")}</summary>
+        <details className="group">
+          <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 text-sm font-semibold">
+            <span>{t("runtimeEnvironment")}</span>
+            {env && <span className="flex flex-wrap items-center gap-1.5 font-normal">
+              <Badge variant="outline" className="font-mono text-[11px]">{env.platform}</Badge>
+              <Badge variant="outline" className="font-mono text-[11px]">Python {env.python_version}</Badge>
+              <Badge variant={env.docker.mode === "unavailable" ? "secondary" : "success"} className="font-mono text-[11px]">Docker: {env.docker.mode}</Badge>
+            </span>}
+          </summary>
           <div className="mt-3 flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm text-muted-foreground">{t("runtimeEnvironmentDesc")}</p>

@@ -56,9 +56,15 @@ export function DashboardPage({ health, healthError, servers, tools, principalId
 
       <DashboardResourceOverview health={health} healthError={healthError} servers={servers} tools={tools} operationsAllowed={operationsAllowed} canReadTools={canReadTools} toolsLoaded={toolsLoaded} toolsError={toolsError} serversLoaded={serversLoaded} serversError={serversError} locale={locale} t={t} />
 
-      {operationsAllowed && serversLoaded && !serversError && attentionServers.length ? <Card className="dashboard-attention border-warning/40 bg-warning/5">
+      {operationsAllowed && serversLoaded && !serversError && attentionServers.length ? <Card className="dashboard-attention">
         <CardContent className="dashboard-attention-content">
-          <div className="flex items-start gap-3"><AlertTriangle className="mt-0.5 size-5 text-warning" /><div><div className="font-medium">{attentionServers.length} {t("warning")}</div><div className="text-sm text-muted-foreground">{attentionServers.slice(0, 5).map(server => isRemoteService(server, server.id) ? `${originLabel(server, server.id, locale === "zh-CN")} · ${server.name || server.id}` : server.name || server.id).join(" · ")}</div></div></div>
+          <div className="flex items-start gap-3">
+            <span className="dashboard-attention-icon" aria-hidden="true"><AlertTriangle className="size-4" /></span>
+            <div className="dashboard-attention-text">
+              <div className="font-semibold">{attentionServers.length} {t("warning")}</div>
+              <div className="dashboard-attention-list">{attentionServers.slice(0, 5).map(server => <a key={server.id} className="dashboard-attention-chip" href={`#/servers/${encodeURIComponent(server.id)}`}>{isRemoteService(server, server.id) ? `${originLabel(server, server.id, locale === "zh-CN")} · ${server.name || server.id}` : server.name || server.id}</a>)}</div>
+            </div>
+          </div>
           <Button size="sm" variant="outline" asChild><a href="#/servers">{t("detail")}</a></Button>
         </CardContent>
       </Card> : null}
@@ -85,7 +91,13 @@ export function DashboardPage({ health, healthError, servers, tools, principalId
             <Metric title={t("dashboardToolRequests")} value={currentStatistics.totals.requests.toLocaleString(locale)} hint={t("dashboardToolRequestsHint")} icon={<MousePointerClick className="size-[18px]" />} />
             <Metric title={t("dashboardMcpCalls")} value={currentStatistics.totals.mcp_calls.toLocaleString(locale)} hint={t("dashboardMcpCallsHint")} icon={<Server className="size-[18px]" />} />
             <Metric title={t("dashboardToolCalls")} value={currentStatistics.totals.calls.toLocaleString(locale)} hint={t("dashboardToolCallsHint")} icon={<Wrench className="size-[18px]" />} />
-            <Metric title={t("dashboardSuccessRate")} value={currentStatistics.totals.calls ? `${Math.round(currentStatistics.totals.success / currentStatistics.totals.calls * 100)}%` : "—"} hint={t("dashboardSuccessRateHint")} icon={<Activity className="size-[18px]" />} />
+            <Metric
+              title={t("dashboardSuccessRate")}
+              value={currentStatistics.totals.calls ? `${Math.round(currentStatistics.totals.success / currentStatistics.totals.calls * 100)}%` : "—"}
+              hint={t("dashboardSuccessRateHint")}
+              tone={currentStatistics.totals.calls && (currentStatistics.totals.success / currentStatistics.totals.calls) < 0.95 ? "warning" : currentStatistics.totals.calls ? "success" : "default"}
+              icon={<Activity className="size-[18px]" />}
+            />
           </div>
           <DashboardInsights>
             <UsageTrend statistics={currentStatistics} locale={locale} t={t} />
@@ -137,6 +149,11 @@ export function DashboardResourceOverview({ health, healthError, servers, tools,
       <div className="dashboard-resource-label"><Server aria-hidden="true" /><span>{t("mcpServers")}</span><ArrowUpRight className="dashboard-resource-arrow" aria-hidden="true" /></div>
       {serversError ? <><strong className="dashboard-resource-value">—</strong><p className="dashboard-resource-detail" role="status">{t("dashboardServersUnavailable")}</p></> : !serversLoaded ? <OverviewLoading label={t("mcpServers")} t={t} /> : <>
         <strong className="dashboard-resource-value">{count(servers.length)}<span>{t("dashboardRegistered")}</span></strong>
+        {servers.length > 0 && <div className="dashboard-mini-bar" aria-hidden="true">
+          {running > 0 && <span className="is-running" style={{ width: `${(running / servers.length) * 100}%` }} />}
+          {attention > 0 && <span className="is-attention" style={{ width: `${(attention / servers.length) * 100}%` }} />}
+          {otherServers > 0 && <span className="is-other" style={{ width: `${(otherServers / servers.length) * 100}%` }} />}
+        </div>}
         <p className="dashboard-resource-detail"><span className="dashboard-detail-item"><i className="is-running" aria-hidden="true" />{count(running)} {t("running")}</span>{attention > 0 && <span className="dashboard-detail-item"><i className="is-attention" aria-hidden="true" />{count(attention)} {t("dashboardServerAttention")}</span>}{otherServers > 0 && <span className="dashboard-detail-item"><i className="is-other" aria-hidden="true" />{count(otherServers)} {t("dashboardServerOther")}</span>}</p>
       </>}
     </a>}
@@ -145,6 +162,11 @@ export function DashboardResourceOverview({ health, healthError, servers, tools,
       <div className="dashboard-resource-label"><Wrench aria-hidden="true" /><span>{t("toolRegistry")}</span><ArrowUpRight className="dashboard-resource-arrow" aria-hidden="true" /></div>
       {toolsError ? <><strong className="dashboard-resource-value">—</strong><p className="dashboard-resource-detail" role="status">{t("dashboardToolsUnavailable")}</p></> : !toolsLoaded ? <OverviewLoading label={t("toolRegistry")} t={t} /> : <>
         <strong className="dashboard-resource-value">{count(tools.length)}<span>{t("dashboardVisibleToYou")}</span></strong>
+        {tools.length > 0 && <div className="dashboard-mini-bar" aria-hidden="true">
+          {mcp > 0 && <span className="is-mcp" style={{ width: `${(mcp / tools.length) * 100}%` }} />}
+          {builtin > 0 && <span className="is-builtin" style={{ width: `${(builtin / tools.length) * 100}%` }} />}
+          {otherTools > 0 && <span className="is-other" style={{ width: `${(otherTools / tools.length) * 100}%` }} />}
+        </div>}
         <p className="dashboard-resource-detail"><span className="dashboard-detail-item"><i className="is-mcp" aria-hidden="true" />{count(mcp)} MCP</span><span className="dashboard-detail-item"><i className="is-builtin" aria-hidden="true" />{count(builtin)} {t("dashboardBuiltinSource")}</span>{otherTools > 0 && <span className="dashboard-detail-item"><i className="is-other" aria-hidden="true" />{count(otherTools)} {t("dashboardOtherSource")}</span>}</p>
       </>}
     </a>}
@@ -229,6 +251,10 @@ export function UsageTrend({ statistics, locale, t }: { statistics: InvocationSt
               {selected !== null && geometry.points[selected] && <line x1={geometry.points[selected].x * 7.2} x2={geometry.points[selected].x * 7.2} y1="0" y2="160" stroke="currentColor" strokeDasharray="4 4" strokeOpacity=".5" vectorEffect="non-scaling-stroke" />}
             </svg>
             {(selected !== null || geometry.points.length === 1) && geometry.points[selected ?? 0] && <i className="dashboard-line-point" style={{ left: `${geometry.points[selected ?? 0].x}%`, top: `${geometry.points[selected ?? 0].y}%` }} />}
+            {point && selected !== null && geometry.points[selected] && <div className="dashboard-line-tooltip" style={{ left: `${Math.min(82, Math.max(18, geometry.points[selected].x))}%` }} aria-hidden="true">
+              <span>{new Date(point.start).toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</span>
+              <strong>{point[metric].toLocaleString(locale)} <small>{labels[metric]}</small></strong>
+            </div>}
           </div>
           <div className="dashboard-line-x" data-trend-axis aria-hidden="true">{ticks.map((tick, index) => <span key={tick.index} style={{ left: `${statistics.series.length === 1 ? 50 : tick.index / (statistics.series.length - 1) * 100}%`, transform: index === 0 ? undefined : index === ticks.length - 1 ? "translateX(-100%)" : "translateX(-50%)" }}>{tick.label}</span>)}</div>
         </div>
@@ -250,9 +276,21 @@ function TopTools({ statistics, locale, t }: { statistics: InvocationStatistics;
     </CardHeader>
     <CardContent className="dashboard-chart-body">
       {statistics.top_tools.length ? <ol className="dashboard-ranking-list space-y-4 overflow-y-auto overscroll-contain pr-2" tabIndex={0} aria-label={t("dashboardTopTools")}>
-        {statistics.top_tools.map((tool) => <li key={`${tool.server_id}:${tool.tool_id}`}>
-          <div className="flex items-start justify-between gap-3 text-sm"><div className="min-w-0"><div className="truncate font-medium" title={tool.tool_id}>{tool.tool_id}</div><div className="truncate text-xs text-muted-foreground" title={tool.server_id}>{serviceLabel(tool.server_id, null, undefined, locale === "zh-CN")}{tool.errors > 0 && ` · ${tool.errors} ${t("error")}`}</div></div><strong className="tabular-nums">{tool.calls.toLocaleString(locale)}</strong></div>
-          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{ width: `${tool.calls / max * 100}%` }} /></div>
+        {statistics.top_tools.map((tool, index) => <li key={`${tool.server_id}:${tool.tool_id}`} className="dashboard-ranking-item">
+          <div className="flex items-start justify-between gap-3 text-sm">
+            <div className="flex min-w-0 items-start gap-2.5">
+              <span className={`dashboard-rank-badge${index < 3 ? " is-top" : ""}`} aria-hidden="true">#{index + 1}</span>
+              <div className="min-w-0">
+                <div className="truncate font-medium" title={tool.tool_id}>{tool.tool_id}</div>
+                <div className="truncate text-xs text-muted-foreground" title={tool.server_id}>{serviceLabel(tool.server_id, null, undefined, locale === "zh-CN")}{tool.errors > 0 && ` · ${tool.errors} ${t("error")}`}</div>
+              </div>
+            </div>
+            <strong className="tabular-nums">{tool.calls.toLocaleString(locale)}</strong>
+          </div>
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted flex">
+            <div className="h-full bg-primary" style={{ width: `${Math.max(0, (tool.calls - tool.errors)) / max * 100}%` }} />
+            {tool.errors > 0 && <div className="h-full bg-[hsl(var(--destructive))]" style={{ width: `${tool.errors / max * 100}%` }} />}
+          </div>
         </li>)}
       </ol> : <p className="py-14 text-center text-sm text-muted-foreground">{t("dashboardNoCalls")}</p>}
       <a href="#/invocationAudit" className="mt-5 inline-flex text-sm font-medium text-primary hover:underline">{t("dashboardViewAudit")}</a>

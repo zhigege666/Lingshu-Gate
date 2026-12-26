@@ -1,13 +1,13 @@
-.filter-radio { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
-.filter-radio-label { color: hsl(var(--muted-foreground)); font-size: 12px; margin-right: var(--space-1); }
-.filter-radio > label { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); min-height: var(--control-height); border: 1px solid transparent; border-radius: var(--radius-control); cursor: pointer; font-size: 13px; white-space: nowrap; }
-.filter-radio > label[data-selected=true] { color: hsl(var(--primary)); background: hsl(var(--primary)/.08); border-color: hsl(var(--primary)/.3); }
+.filter-radio { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; padding: var(--space-1); border: 1px solid hsl(var(--border) / .85); border-radius: var(--radius-control); background: hsl(var(--surface-inset)); }
+.filter-radio-label { color: hsl(var(--muted-foreground)); font-size: 12px; font-weight: 500; padding-inline: var(--space-2) var(--space-1); white-space: nowrap; }
+.filter-radio > label { display: inline-flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-2); min-height: calc(var(--control-height-sm) - 4px); border: 1px solid transparent; border-radius: var(--radius-pill); cursor: pointer; font-size: 12.5px; font-weight: 500; color: hsl(var(--muted-foreground)); white-space: nowrap; }
+.filter-radio > label[data-selected=true] { color: hsl(var(--foreground)); background: hsl(var(--card)); border-color: hsl(var(--border) / .9); box-shadow: var(--shadow-nav-active); font-weight: 600; }
 .filter-radio > label:focus-within { outline: 2px solid hsl(var(--ring)); outline-offset: 1px; }
-.filter-radio input { accent-color: hsl(var(--primary)); }
+.filter-radio input { accent-color: hsl(var(--primary)); position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none; }
 .filter-radio > label:has(input:disabled) { cursor: default; opacity: .55; }
 
-.filter-radio > label { transition: background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease); }
-@media (hover: hover) { .filter-radio > label:not(:has(input:disabled)):hover { background: hsl(var(--accent)); } }
+.filter-radio > label { transition: background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease); }
+@media (hover: hover) { .filter-radio > label:not(:has(input:disabled)):not([data-selected=true]):hover { color: hsl(var(--foreground)); background: hsl(var(--card) / .55); } }
 @media (max-width: 720px) {
   .gate-form-control .filter-radio > label { min-width: 0; max-width: 100%; }
   .gate-form-control .filter-radio > label > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }

@@ -90,6 +90,7 @@ export function RuntimeCachePage({ t, locale = "en-US" }: { t: TFunction; locale
     }
   }
 
+  const maxCacheSize = useMemo(() => Math.max(1, ...(status?.caches || []).map(item => item.size_bytes)), [status?.caches])
   const toast: ToastState = message ? { message, tone: "success" } : null
 
   return (
@@ -120,12 +121,17 @@ export function RuntimeCachePage({ t, locale = "en-US" }: { t: TFunction; locale
               {filteredCaches.length === 0 ? <TableEmptyRow colSpan={7} title={busy ? t("loadingData") : error ? t("error") : query.trim() ? t("noMatchingRecords") : t("noData")} /> : paging.items.map((cache) => {
                 const block = cacheClearBlock(cache)
                 return <TableRow key={cache.name} className="cursor-pointer" onClick={() => setDetail(cache)}>
-                <TableCell><button type="button" className="text-left underline underline-offset-4" onClick={e => { e.stopPropagation(); setDetail(cache) }}><code>{cache.name}</code></button><div className="maintenance-row-summary">{accessBadge(cache, locale)}<span>{formatBytes(cache.size_bytes)} · {cache.file_count} {c.files}</span></div></TableCell>
-                <TableCell className="text-xs"><span className="maintenance-cache-path" title={cache.path}>{cache.path}</span></TableCell>
-                <TableCell>{formatBytes(cache.size_bytes)}</TableCell>
-                <TableCell>{cache.file_count}</TableCell>
+                <TableCell><button type="button" className="text-left underline-offset-4 hover:text-primary hover:underline" onClick={e => { e.stopPropagation(); setDetail(cache) }}><code className="gate-code-chip font-semibold text-foreground">{cache.name}</code></button><div className="maintenance-row-summary">{accessBadge(cache, locale)}<span>{formatBytes(cache.size_bytes)} · {cache.file_count} {c.files}</span></div></TableCell>
+                <TableCell className="text-xs"><span className="maintenance-cache-path font-mono text-muted-foreground" title={cache.path}>{cache.path}</span></TableCell>
+                <TableCell>
+                  <div className="flex min-w-[88px] flex-col gap-1">
+                    <span className="font-mono text-xs font-medium tabular-nums">{formatBytes(cache.size_bytes)}</span>
+                    <div className="h-1 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true"><div className="h-full rounded-full bg-primary/75" style={{ width: `${Math.max(cache.size_bytes > 0 ? 4 : 0, (cache.size_bytes / maxCacheSize) * 100)}%` }} /></div>
+                  </div>
+                </TableCell>
+                <TableCell className="font-mono text-xs tabular-nums">{cache.file_count}</TableCell>
                 <TableCell>{accessBadge(cache, locale)}{block && <div className="mt-1 text-xs text-muted-foreground">{c[block]}</div>}</TableCell>
-                <TableCell className="whitespace-nowrap text-xs">{formatDateTime(cache.last_modified_at)}</TableCell>
+                <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">{formatDateTime(cache.last_modified_at)}</TableCell>
                 <TableCell onClick={(event) => event.stopPropagation()}><ActionMenu inline label={t("actions")}><ActionMenuItem onClick={() => setDetail(cache)}>{t("detail")}</ActionMenuItem><ActionMenuItem destructive={!block} disabled={busy || Boolean(error) || Boolean(block)} title={block ? c[block] : undefined} onClick={() => void clearCache(cache)}>{block === "emptyHint" ? c.empty : block ? c.unchanged : t("clearCache")}</ActionMenuItem></ActionMenu></TableCell>
               </TableRow>})}
             </TableBody>
@@ -135,8 +141,8 @@ export function RuntimeCachePage({ t, locale = "en-US" }: { t: TFunction; locale
         </CardContent>
       </Card>
 
-      <details className="rounded-lg border bg-card p-4 shadow-sm">
-        <summary className="cursor-pointer font-medium">{t("result")} · {t("runtimeCacheResultDesc")}</summary>
+      <details className="gate-surface-card p-4">
+        <summary className="cursor-pointer text-sm font-medium text-muted-foreground hover:text-foreground">{t("result")} · {t("runtimeCacheResultDesc")}</summary>
         <div className="mt-3"><JsonPanel copyLabel={t("copy")} data={lastResult ?? status} maxHeight="max-h-[420px]" /></div>
       </details>
 

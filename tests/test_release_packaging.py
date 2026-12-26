@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import tomllib
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,6 +21,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from filesystem_fixtures import posix_launcher_modes
+from packaging.version import Version
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY_ROOT))
@@ -773,11 +775,23 @@ def test_release_windows_matrix_smokes_delivery_skill_packager() -> None:
 
 
 def test_release_build_backend_and_packager_are_exactly_pinned() -> None:
-    project = (REPOSITORY_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'requires = ["setuptools==84.0.0"]' in project
-    assert 'build-constraint-dependencies = ["setuptools==84.0.0"]' in project
-    assert '"pyinstaller==6.22.3"' in project
-    assert '"setuptools==84.0.0"' in project
+    project = tomllib.loads((REPOSITORY_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    backend = "setuptools==84.1.0"
+    assert project["build-system"]["requires"] == [backend]
+    assert project["tool"]["uv"]["build-constraint-dependencies"] == [backend]
+    assert "pyinstaller==6.22.3" in project["dependency-groups"]["release"]
+    assert backend in project["dependency-groups"]["release"]
+    lock = tomllib.loads((REPOSITORY_ROOT / "uv.lock").read_text(encoding="utf-8"))
+    assert {f"setuptools=={p['version']}" for p in lock["package"] if p["name"] == "setuptools"} == {backend}
+
+
+def test_opentelemetry_api_security_fixes_reach_runtime_locks() -> None:
+    lock = tomllib.loads((REPOSITORY_ROOT / "uv.lock").read_text(encoding="utf-8"))
+    api_versions = {p["version"] for p in lock["package"] if p["name"] == "opentelemetry-api"}
+    assert api_versions and all(Version(v) >= Version("1.45.2") for v in api_versions)
+    # 生产部署直接读取导出文件，也必须使用与 uv 锁一致的已修复版本。
+    exported = (REPOSITORY_ROOT / "requirements.lock").read_text(encoding="utf-8")
+    assert set(re.findall(r"^opentelemetry-api==(\S+)", exported, re.MULTILINE)) == api_versions
 
 
 def test_publishable_bundles_exclude_development_dependencies() -> None:

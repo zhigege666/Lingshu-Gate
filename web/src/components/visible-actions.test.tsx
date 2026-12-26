@@ -23,11 +23,15 @@ function Shell({ authType }: { authType: string }) {
 }
 
 describe("账号与上传操作直接展示", () => {
-  it.each(["session", "disabled"])("%s 账号首屏展示适用操作", authType => {
+  it.each(["session", "disabled"])("%s 账号顶栏精简且保留账号菜单入口", authType => {
     const html = renderToStaticMarkup(<Shell authType={authType} />)
     const header = html.match(/<header\b[\s\S]*?<\/header>/)?.[0] || ""
-    expect(header).toContain("OpenAPI")
-    expect(header.includes("退出登录")).toBe(authType !== "disabled")
+    expect(header).not.toContain("console-header-secondary")
+    expect(header).not.toContain(">OpenAPI<")
+    expect(header).not.toContain(">退出登录<")
+    expect(header).toContain('aria-label="账号菜单"')
+    expect(header).toContain('aria-haspopup="menu"')
+    expect(html).toMatch(/<aside\b[^>]*class="console-sidebar"[\s\S]*?class="console-version"[^>]*>0\.2\.2<\/span>/)
   })
   it.each([false, true])("上传行按钮直接展示并保留忙碌禁用：%s", busy => {
     const html = renderToStaticMarkup(<UploadList

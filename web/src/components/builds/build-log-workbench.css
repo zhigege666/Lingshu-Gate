@@ -1,5 +1,16 @@
 .build-log-workbench { display: grid; gap: var(--space-4); min-width: 0; }
 .build-log-workbench > * { min-width: 0; }
+.build-log-workbench .build-log-table {
+  border-color: hsl(var(--border));
+  box-shadow: var(--shadow-card);
+}
+.build-log-workbench .build-log-table tbody td {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+}
+.build-log-workbench .build-output-panels > div {
+  box-shadow: var(--shadow-card);
+}
 @media (min-width: 1280px) {
   .build-log-workbench { grid-template-columns: minmax(0, 1.8fr) minmax(320px, 1fr); height: max(380px, var(--remaining-viewport-height, calc(100dvh - 250px))); }
   .build-log-workbench:not(:has(.build-output-panels)) { grid-template-columns: minmax(0, 1fr); }

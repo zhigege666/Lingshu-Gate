@@ -2,7 +2,7 @@
 
 A self-hosted MCP gateway that connects tools, limits who can call them, and records what happened.
 
-[简体中文](README.zh-CN.md) · [Download 0.5.17](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.17) · [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Security](SECURITY.md)
+[简体中文](README.zh-CN.md) · [Download 0.5.18](https://github.com/zhigege666/Lingshu-Gate/releases/tag/v0.5.18) · [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Security](SECURITY.md)
 
 <img src="docs/images/console/en-US/v0.5.0-discovery.png" alt="Lingshu Gate 0.5.0: per-authorization pinned tools, logical groups and bounded text previews" width="1200">
 
@@ -30,7 +30,7 @@ Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/). Read `data/initial-admin-
 
 ### Released Docker trial
 
-Verify and extract `lingshu-gate-v0.5.17-docker-compose.tar.gz`, enter that directory and run:
+Verify and extract `lingshu-gate-v0.5.18-docker-compose.tar.gz`, enter that directory and run:
 
 ```bash
 cp .env.quickstart.example .env.quickstart
@@ -64,6 +64,15 @@ For a source Docker build, run `mkdir -p runtime/workspace` and `docker compose 
 The [included demo walkthrough](docs/first-call.md) needs no external service account or desktop MCP client. Start the independent in-memory demo, connect it in Gate, review and publish three tools, then create a separate read-only caller. Follow `tools/list → gate_catalog_search → gate_tool_describe → gate_tool_invoke` using the returned tool reference and revision.
 
 Check the successful audit, deny a write with an unchanged counter, reject an invalid revision, stop/restart the demo and revoke the caller. Gate startup, tool discovery, classification confirmation and publication are separate steps; access still requires both resource grants and token scope.
+
+## 0.5.18 — Online and automatic container updates, Console improvements
+
+- Compare the running version with the latest stable release, select a check proxy and read the notes in **System settings → Updates**. Administrators can connect a dedicated Watchtower instance to update Gate on Docker or Unraid on demand or once a day.
+- The Console refreshes sign-in, navigation, the dashboard and tables. Collapse the sidebar and read the full running version from the account menu. Filter linked nodes by status and copy the local fingerprint.
+- Updated OpenTelemetry, setuptools, Vite and Rolldown. Gate limits the headers, certificates and log output used by the telemetry exporter.
+- SQLite migration `0029_container_update` preserves the check proxy and leaves automatic updates off. Back up data, configuration and keys together before upgrading. Digest-pinned deployments continue to use manual upgrades.
+
+See [update settings](docs/release-updates.md), [backup and rollback](docs/releases.md), the [changelog](CHANGELOG.md) and the [bilingual release notes](packaging/release-notes.md).
 
 ## 0.5.17 — Personal cloud skills, Console navigation and log redaction
 

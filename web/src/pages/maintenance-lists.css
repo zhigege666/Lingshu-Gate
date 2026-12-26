@@ -5,7 +5,7 @@
 .maintenance-list-page > .page-header, .maintenance-list-page > details { flex-shrink: 0; }
 .maintenance-list-page > details[open] { max-height: min(240px, calc(var(--remaining-viewport-height) * .3)); overflow: auto; }
 .maintenance-list-page > [role="alert"] { flex-shrink: 0; max-height: calc(var(--remaining-viewport-height) * .2); overflow: auto; }
-.maintenance-list-page > .maintenance-list-card { display: flex; flex-direction: column; min-height: 0; flex-shrink: 1; }
+.maintenance-list-page > .maintenance-list-card { display: flex; flex-direction: column; min-height: 0; flex-shrink: 1; overflow: hidden; border-color: hsl(var(--border)); box-shadow: var(--shadow-card); }
 .maintenance-list-content { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
 .maintenance-list-content > .bounded-list-scroll { min-height: 0; max-height: none; flex: 0 1 auto; }
 .maintenance-list-content > .list-pagination { flex-shrink: 0; }

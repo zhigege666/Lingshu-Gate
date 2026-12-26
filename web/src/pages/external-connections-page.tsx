@@ -144,7 +144,40 @@ function ExternalConnectionInfrastructure({ locale, t }: Props) {
     <ConnectionNotice zh={zh} />
     {error && <Alert type="error" title={error} action={<Button disabled={busy} onClick={() => void load()}>{t("retry")}</Button>} />}
     {message && <Alert type="success" title={message} />}
-    {snapshot && <div className="rounded border p-4"><p>{zh ? "配置修订" : "Configuration revision"}: {snapshot.revision} · {transportLabel(snapshot.mode ?? "disabled", zh)} · {statusLabel(snapshot.enabled ? "enabled" : "disabled", zh)}</p><p>{zh ? "JWT 请求验证：" : "JWT request verification: "}{snapshot.enabled && snapshot.oauth_verifier_ready ? (zh ? "接受符合策略的已签发 JWT" : "accepts already-issued JWTs that satisfy policy") : (zh ? "尚未启用或配置不完整" : "disabled or incomplete")}</p><p>{zh ? "外部提供方连通验证：" : "External provider connectivity: "}{snapshot.provider_verified ? (zh ? "服务端报告已验证" : "reported verified by the server") : (zh ? "尚未验证；未完成 OAuth 登录或客户端注册" : "not verified; no OAuth sign-in or client registration completed")}</p><p>{zh ? "待完成本地配置检查（不进行网络探测）" : "Outstanding local configuration checks (no network probe)"}</p><ul className="mt-2 grid list-disc gap-x-8 pl-5 text-sm xl:grid-cols-2">{snapshot.validation_errors?.map(item => <li key={item} title={item}>{activationReason(item, zh)}</li>)}</ul></div>}
+    {snapshot && <div className="gate-surface-card space-y-4 p-5">
+      <div className="grid gap-3 md:grid-cols-3">
+        <div className="rounded-[var(--radius-control)] border border-border/80 bg-muted/50 p-3.5">
+          <div className="text-xs font-medium text-muted-foreground">{zh ? "配置修订与传输模式" : "Revision & transport"}</div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <span className="font-mono text-sm font-semibold">r{snapshot.revision}</span>
+            <Tag>{transportLabel(snapshot.mode ?? "disabled", zh)}</Tag>
+            <span className="gate-status-pill" data-tone={snapshot.enabled ? "success" : "default"}><span className="gate-status-dot" aria-hidden="true" />{statusLabel(snapshot.enabled ? "enabled" : "disabled", zh)}</span>
+          </div>
+        </div>
+        <div className="rounded-[var(--radius-control)] border border-border/80 bg-muted/50 p-3.5">
+          <div className="text-xs font-medium text-muted-foreground">{zh ? "JWT 请求验证" : "JWT request verification"}</div>
+          <div className="mt-1.5 flex items-center gap-2 text-sm font-medium">
+            <span className="gate-status-pill" data-tone={snapshot.enabled && snapshot.oauth_verifier_ready ? "success" : "warning"}>
+              <span className="gate-status-dot" aria-hidden="true" />
+              {snapshot.enabled && snapshot.oauth_verifier_ready ? (zh ? "已就绪" : "Ready") : (zh ? "未启用或不完整" : "Disabled or incomplete")}
+            </span>
+          </div>
+        </div>
+        <div className="rounded-[var(--radius-control)] border border-border/80 bg-muted/50 p-3.5">
+          <div className="text-xs font-medium text-muted-foreground">{zh ? "外部提供方连通验证" : "External provider connectivity"}</div>
+          <div className="mt-1.5 flex items-center gap-2 text-sm font-medium">
+            <span className="gate-status-pill" data-tone={snapshot.provider_verified ? "success" : "default"}>
+              <span className="gate-status-dot" aria-hidden="true" />
+              {snapshot.provider_verified ? (zh ? "已验证" : "Verified") : (zh ? "尚未验证" : "Not verified")}
+            </span>
+          </div>
+        </div>
+      </div>
+      {snapshot.validation_errors?.length ? <div className="border-t border-border/75 pt-3">
+        <div className="text-xs font-semibold text-muted-foreground">{zh ? "待完成本地配置检查（不进行网络探测）" : "Outstanding local configuration checks (no network probe)"}</div>
+        <ul className="mt-2 grid list-disc gap-x-8 gap-y-1 pl-5 text-sm text-foreground xl:grid-cols-2">{snapshot.validation_errors.map(item => <li key={item} title={item}>{activationReason(item, zh)}</li>)}</ul>
+      </div> : null}
+    </div>}
     <FormDialog open={open} title={zh ? "外部接入验证配置" : "External access verification configuration"} description={zh ? "部署级传输与令牌信任规则；每位用户仍需独立身份绑定及个人授权。" : "Deployment transport and token trust rules; each user still needs an individual identity binding and grant."} className="max-w-[1120px]" closeLabel={t("close")} onClose={() => void close()} dirty={dirty} pending={busy} error={formError} footer={<><Button disabled={busy} onClick={() => void close()}>{t("cancel")}</Button><Button type="primary" htmlType="submit" form="connection-draft" loading={busy}>{zh ? "保存配置" : "Save configuration"}</Button></>}>
       {configurationForm}
     </FormDialog>{confirmDialog}

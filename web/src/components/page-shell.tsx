@@ -19,16 +19,18 @@ export function PageHeader({ title, description, eyebrow, actions, titleExtra, s
   helpContent?: ReactNode
   closeLabel?: string
 }) {
-  // 列表页复用全局导航标题；详情页保留资源名称，避免丢失当前操作对象。
-  if (variant === "compact") return <header className="page-header page-header-compact" data-has-actions={Boolean(actions)}>
-    <h1>{title}</h1>
-    <div className="page-header-controls">
-      {toolbar && <div className="page-header-toolbar">{toolbar}</div>}
-      {stats.length > 0 && <div className="page-stats">{stats.map(stat => <PageStat key={stat.label} {...stat} />)}</div>}
+  // 列表页展示清晰的紧凑双层头部（标题 + KPI + 动作 / 独立过滤条）。
+  if (variant === "compact") return <header className="page-header page-header-compact" data-has-actions={Boolean(actions)} data-has-toolbar={Boolean(toolbar)}>
+    <div className="page-header-top">
+      <div className="page-header-identity">
+        <h1>{title}</h1>
+        {titleExtra}
+        {stats.length > 0 && <div className="page-stats">{stats.map(stat => <PageStat key={stat.label} {...stat} />)}</div>}
+      </div>
       <div className="page-header-actions">
         {actions}
         {(description || helpContent) && <Dialog>
-          <DialogTrigger asChild><Button type="text" icon={<QuestionCircleOutlined />} aria-label={helpLabel || title} title={helpLabel || title} /></DialogTrigger>
+          <DialogTrigger asChild><Button type="text" className="page-help-trigger" icon={<QuestionCircleOutlined />} aria-label={helpLabel || title} title={helpLabel || title} /></DialogTrigger>
           <DialogContent closeLabel={closeLabel}>
             <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
             <DialogBody className="space-y-3 text-sm leading-6">
@@ -39,6 +41,9 @@ export function PageHeader({ title, description, eyebrow, actions, titleExtra, s
         </Dialog>}
       </div>
     </div>
+    {toolbar && <div className="page-header-controls">
+      <div className="page-header-toolbar">{toolbar}</div>
+    </div>}
   </header>
   return <header className="page-header">
     <div className="page-header-main">

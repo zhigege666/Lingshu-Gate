@@ -160,8 +160,8 @@ export function ConfigsPage(props: {
                       </TableCell>
                       <TableCell className="py-3">
                         {startup.automatic ? (
-                          <span title={startup.description} className="inline-flex items-center gap-2 text-xs text-emerald-600 dark:text-emerald-400 font-medium">
-                            <span className="size-1.5 rounded-full bg-emerald-500" />
+                          <span title={startup.description} className="gate-status-pill" data-tone="success">
+                            <span className="gate-status-dot" aria-hidden="true" />
                             {startup.label}
                           </span>
                         ) : (

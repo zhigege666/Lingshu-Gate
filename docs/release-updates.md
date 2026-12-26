@@ -28,4 +28,49 @@ On Windows use `.\lingshu-gate.exe native-update update-start`. Each startup che
 
 For an existing 0.5.10 installation, verify and extract 0.5.11 in a separate directory. Run the new binary with `native-update update-start --install-dir "/path/to/old-package"` after stopping the old process. Keep the new launcher's path in your service configuration. After starting Gate, check `/readyz` and the running version in the Console.
 
-Docker and Unraid users can use the same Console release check. Upgrade the image with Compose or the Unraid container manager.
+## Online and automatic updates on Docker and Unraid
+
+In **System settings → Updates**, an administrator can confirm **Update now** for a newer stable release or enable **Automatic updates**. Both controls require the one-time host setup below. Checking for a release never installs it. Automatic updates default to off. After opt-in Gate checks roughly every 24 hours, even with the Console closed. A missed check runs after Gate starts. Turning the switch off prevents future requests. It cannot recall a request already handed off.
+
+### One-time setup
+
+1. Back up the database, data directory, keys, configuration and host definition together. Keep a known-good image digest for rollback. Continue using manual upgrades for digest-pinned, version-pinned, offline or local images. To opt in, take the publisher from the official release’s `Docker Hub mirror` line and replace `exampleteam` below. Use the short reference `exampleteam/lingshu-gate:latest`. This floating tag follows stable releases and can change between the check and the pull.
+2. Use one dedicated [Watchtower 1.26.0](https://github.com/nicholas-fedor/watchtower/releases/tag/v1.26.0) per Gate. Give only this trusted updater access to the Docker socket. It has host-level privileges. Restrict it to the exact Core container name. Keep its HTTP API on a private user-defined Docker network shared only with Core, with the alias `gate-updater` and no published port. Do not use linked containers or share Core’s network namespace with other containers.
+3. Create a private random token file outside version control. Mount the same file read-only in both containers at `/run/secrets/lingshu_gate_update_token`. Use owner UID 10001 and mode 0400 on the host. Enable only the [update endpoint](https://github.com/nicholas-fedor/watchtower/blob/v1.26.0/docs/content/http-api/endpoints/update/index.md). Leave Watchtower periodic polls disabled so the Console switch controls scheduling.
+
+Merge this example into the existing online Compose configuration. Keep Core’s security settings, persistent mounts, ports and original networks intact. If the base configuration requires `LINGSHU_GATE_IMAGE`, supply the same image there. Use your exact Core name in all three places.
+
+```yaml
+services:
+  core:
+    container_name: lingshu-gate
+    image: exampleteam/lingshu-gate:latest
+    environment:
+      LINGSHU_GATE_UPDATE_CONTAINER: lingshu-gate
+    volumes:
+      - ./secrets/update-token:/run/secrets/lingshu_gate_update_token:ro
+    networks:
+      - edge
+      - update
+  gate-updater:
+    image: nickfedor/watchtower:1.26.0
+    restart: unless-stopped
+    command: ["--http-api-endpoints", "update", "lingshu-gate"]
+    environment:
+      WATCHTOWER_HTTP_API_TOKEN: /run/secrets/lingshu_gate_update_token
+    volumes:
+      - ./secrets/update-token:/run/secrets/lingshu_gate_update_token:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - update
+networks:
+  update: {}
+```
+
+For **Unraid**, set the Repository, the container name variable and the token mount in the persistent Gate template. Put Watchtower on the same private user-defined network, with name or alias `gate-updater`. Copy its token mount, socket mount, environment and command from the example, substituting the actual Gate name. Keep the existing data and configuration paths, port mappings and isolation settings. Avoid other scheduled updaters for this container. Image pulls use the host Docker daemon’s network settings.
+
+### Check the outcome
+
+Gate rechecks the immutable stable release, then asks Watchtower to update the configured container and image asynchronously. The Console checks `/readyz` for up to one minute. It reports success only for HTTP 200 with the target version. If the request is interrupted or the old version remains, check the running version, updater logs and Docker Hub tag before retrying. Gate suppresses repeat requests for up to ten minutes in the same process after acceptance or an ambiguous transport failure. Pulling and restarting cause downtime. There is no automatic database rollback. Stop Core and restore the old image or template with its matching backup if necessary.
+
+`GET /v1/system-settings/updates` includes `container_update` and the next check time in Unix seconds. Both `POST /v1/system-settings/updates/apply` and `PUT /v1/system-settings/updates/automatic` require a same-origin signed-in administrator with `system_settings.manage`, the current `expected_revision` and `confirmed: true`. Supply `expected_version` without the initial v for a manual update, or boolean `enabled` for the automatic setting. HTTP 202 means the updater accepted a request.

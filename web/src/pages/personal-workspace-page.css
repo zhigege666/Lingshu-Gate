@@ -2,6 +2,13 @@
    these personal resource rows actually exceed their available viewport. */
 .personal-workspace-page { min-width: 0; display: flex; flex-direction: column; gap: var(--section-gap); max-height: var(--remaining-viewport-height); }
 .personal-workspace-page > :not(.ant-table-wrapper) { flex-shrink: 0; }
+.personal-workspace-page > .ant-table-wrapper {
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius-panel);
+  background: hsl(var(--card));
+  box-shadow: var(--shadow-card);
+}
 .personal-services-table .ant-table-body { overflow-y: auto !important; }
 
 /* The drawer header remains outside its body. Shrink long tables through the

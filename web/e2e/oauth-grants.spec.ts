@@ -243,7 +243,7 @@ for (const size of sizes) for (const locale of ["en-US", "zh-CN"] as const) {
     await picker.getByRole("radio", { name: zh ? "MCP 整组" : "MCP groups", exact: true }).check()
     await expandCallLimits(editor)
     await editor.evaluate(async element => { await Promise.allSettled(element.getAnimations({ subtree: true }).filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished)) })
-    await expect(page.locator(".console-header").getByText(`v${sourceVersion}`, { exact: true })).toBeVisible()
+    await expect(page.locator(".console-sidebar").getByText(`v${sourceVersion}`, { exact: true })).toBeVisible()
     await body.evaluate(element => { element.scrollTop = 0 })
     const footer = editor.locator(":scope > .border-t"), footerPosition = await footer.boundingBox()
     const save = editor.getByRole("button", { name: zh ? "保存授权" : "Save authorization", exact: true })

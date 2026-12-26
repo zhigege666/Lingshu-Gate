@@ -90,6 +90,29 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
   }
 }
 
+test('@smoke @account-menu the running version is readable with the sidebar collapsed or hidden', async ({ page }) => {
+  await login(page)
+  const version = `9.8.7-${'a'.repeat(68)}`
+  await page.route('**/healthz', route => route.fulfill({ json: { version } }))
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await page.goto('/#/servers')
+  const badge = page.locator('.console-sidebar .console-version')
+  await expect(badge).toHaveText(`v${version}`)
+  await expect(badge).toBeVisible()
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click()
+  for (const width of [1600, 640]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(badge).toBeHidden()
+    await page.getByRole('button', { name: 'Account menu', exact: true }).click()
+    const full = page.locator('.console-account-version code')
+    await expect(full).toHaveText(`v${version}`)
+    await expect(full).toBeInViewport()
+    await expect(page.locator('.console-account-menu').getByRole('menuitem', { name: /Sign out/ })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(full).toHaveCount(0)
+  }
+})
+
 test('@smoke @full @account-menu an account action closes the menu and restores its trigger', async ({ page }) => {
   await login(page)
   await page.setViewportSize({ width: 640, height: 900 })

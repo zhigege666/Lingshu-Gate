@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { copyNodeText, LocalFingerprint, peerStatusSummary } from "@/pages/node-links-page"
 import type { LinkSnapshot, NodeCard, Peer, Share } from "./api"
 import { draftChange, initialDraft } from "./editor"
 import { parseCard, peerIssue, profileIssues, publicCard, replaceShare, routeIssue, servicesWithSaved } from "./model"
@@ -23,6 +24,29 @@ const snapshot: LinkSnapshot = {
   revision: 7, local: card, discoverable: true, peers: [peer], suggestions: [],
   services: [{ server_id: "notes", server_name: "Notes", tools: [{ id: "notes.update", name: "update", access: "write" }] }],
 }
+
+describe("本机指纹复制", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("中英文按钮明确复制动作，复制完整指纹而非缩略文本", async () => {
+    for (const zh of [true, false]) {
+      const html = renderToStaticMarkup(<LocalFingerprint id={card.node_id} zh={zh} />)
+      expect(html).toContain(zh ? 'aria-label="复制本机完整指纹"' : 'aria-label="Copy full local fingerprint"')
+      expect(html).toContain(card.node_id.slice(0, 12) + "…")
+    }
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal("navigator", { clipboard: { writeText } })
+    expect(await copyNodeText(card.node_id)).toBe(true)
+    expect(writeText).toHaveBeenCalledWith(card.node_id)
+  })
+
+  it("剪贴板不可用或异步拒绝时返回失败，交由界面显示手动复制入口", async () => {
+    vi.stubGlobal("navigator", {})
+    expect(await copyNodeText(card.node_id)).toBe(false)
+    vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) } })
+    expect(await copyNodeText(card.node_id)).toBe(false)
+  })
+})
 
 describe("双向名片和连接配置", () => {
   it("名片只含公开字段，拒绝重复键、管理选项或格式不完整的身份", () => {
@@ -152,6 +176,19 @@ describe("共享全集与撤销", () => {
     expect(editor).toContain("对端需要重新授权")
     expect(editor).toContain("offline")
     expect(editor).toContain("清除全部共享")
+  })
+
+  it("状态筛选单列已停用节点，计数及列表均与连接状态一致", () => {
+    const online = { ...peer, node_id: "c".repeat(64), name: "Gate C", enabled: true, status: "online" as const }
+    const peers = [peer, online]
+    const { counts, options } = peerStatusSummary(peers, true)
+    expect(counts).toEqual({ all: 2, online: 1, offline: 0, pending: 0, disabled: 1 })
+    expect(options).toContainEqual({ value: "disabled", label: "已停用 1" })
+    expect(peerStatusSummary(peers, false).options).toContainEqual({ value: "disabled", label: "Disabled 1" })
+    const html = renderToStaticMarkup(<PeerTable peers={peers} query="" statusFilter="disabled" disabled={false}
+      onAction={() => {}} onReset={() => {}} zh />)
+    expect(html).toContain("Gate B")
+    expect(html).not.toContain("Gate C")
   })
 
   it("连接表格支持地址搜索和中英文，未启用的节点不能手动同步", () => {

@@ -65,7 +65,7 @@ export function SkillLibraryPage({ locale, t, onAuthorize }: { locale: Locale; t
     {failed && <Alert type="error" showIcon title={zh ? "列表读取失败，现有记录可能已过期。" : "Load failed. Existing records may be stale."}
       action={<Button onClick={() => void load()}>{t("retry")}</Button>} />}
     {notice && !grant && <Alert type="success" showIcon closable title={notices[notice]} onClose={() => setNotice(null)} />}
-    <RemainingList className="rounded-lg border">
+    <RemainingList className="gate-table-card">
       <ListViewport viewport={paging.viewport} label="Skills">
         <Table><TableHeader><TableRow>
           <TableHead>{zh ? "名称与最新描述" : "Name and latest description"}</TableHead>
@@ -75,15 +75,16 @@ export function SkillLibraryPage({ locale, t, onAuthorize }: { locale: Locale; t
         </TableRow></TableHeader><TableBody>
           {paging.items.length === 0 ? <TableEmptyRow colSpan={6} title={empty} /> : paging.items.map(item => {
             const active = publishedSkill(item)
+            const hasNewer = Boolean(item.active_version && item.latest_version !== item.active_version)
             return <TableRow key={item.id}>
               <TableCell className="min-w-60 max-w-lg whitespace-normal">
-                <div className="break-all font-medium">{item.name}</div>
-                <p className="line-clamp-2 break-words text-sm text-muted-foreground">{item.description}</p>
+                <div className="break-all font-semibold text-foreground">{item.name}</div>
+                <p className="mt-0.5 line-clamp-2 break-words text-[12.5px] text-muted-foreground">{item.description}</p>
               </TableCell>
-              <TableCell>{item.active_version ? <Tag color="green">v{item.active_version}</Tag> : <Tag>{zh ? "未发布" : "Unpublished"}</Tag>}</TableCell>
-              <TableCell>v{item.latest_version}</TableCell>
-              <TableCell>{item.grant_count}</TableCell>
-              <TableCell className="whitespace-nowrap">{formatDateTime(item.updated_at)}</TableCell>
+              <TableCell>{item.active_version ? <Tag color="success">v{item.active_version}</Tag> : <Tag>{zh ? "未发布" : "Unpublished"}</Tag>}</TableCell>
+              <TableCell><span className="inline-flex items-center gap-1.5 font-mono text-xs">{`v${item.latest_version}`}{hasNewer && <span className="size-1.5 rounded-full bg-[hsl(var(--warning))]" title={zh ? "存在未发布的新版本" : "Newer unpublished version available"} />}</span></TableCell>
+              <TableCell><span className={item.grant_count > 0 ? "font-semibold text-primary tabular-nums" : "text-muted-foreground tabular-nums"}>{item.grant_count}</span></TableCell>
+              <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">{formatDateTime(item.updated_at)}</TableCell>
               <TableCell><div className="flex flex-wrap gap-2">
                 <Button size="small" onClick={event => { trigger.current = event.currentTarget; setNotice(null); setTarget({ id: item.id }) }}>{zh ? "查看版本" : "Versions"}</Button>
                 {onAuthorize && active && <Button size="small" onClick={event => {

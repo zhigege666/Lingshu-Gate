@@ -12,7 +12,7 @@ export const DialogOverlay = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Overlay>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>
 >(({ className, ...props }, ref) => (
-  <DialogPrimitive.Overlay ref={ref} className={cn("fixed inset-0 z-50 bg-black/50 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0", className)} {...props} />
+  <DialogPrimitive.Overlay ref={ref} className={cn("fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0", className)} {...props} />
 ))
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
 
@@ -40,11 +40,11 @@ export const DialogContent = React.forwardRef<
 DialogContent.displayName = DialogPrimitive.Content.displayName
 
 export function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("gate-dialog-header flex shrink-0 flex-col gap-[var(--space-2)] pr-10 text-left", className)} {...props} />
+  return <div className={cn("gate-dialog-header flex shrink-0 flex-col gap-[var(--space-1)] border-b border-border/70 pb-[var(--space-3)] pr-10 text-left", className)} {...props} />
 }
 
 export function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("gate-dialog-footer flex shrink-0 flex-col-reverse gap-[var(--control-gap)] sm:flex-row sm:flex-wrap sm:justify-end", className)} {...props} />
+  return <div className={cn("gate-dialog-footer flex shrink-0 flex-col-reverse gap-[var(--control-gap)] border-t border-border/70 pt-[var(--space-3)] sm:flex-row sm:flex-wrap sm:justify-end", className)} {...props} />
 }
 
 export const DialogTitle = React.forwardRef<

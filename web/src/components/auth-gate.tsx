@@ -261,6 +261,21 @@ export function AuthGate({ children }: AuthGateProps) {
       <div className="grid min-h-screen bg-background text-foreground lg:grid-cols-[minmax(420px,0.92fr)_minmax(500px,1.08fr)]">
         <section className="auth-brand-panel hidden flex-col justify-between border-r border-white/10 p-12 lg:flex">
           <div className="auth-brand-grid" aria-hidden="true" />
+          <svg className="auth-brand-topology" viewBox="0 0 600 800" fill="none" aria-hidden="true">
+            <path d="M80 180 L280 260 L480 140 M280 260 L340 480 L520 580 M280 260 L120 520 L340 480" stroke="url(#gate-topo)" strokeWidth="1.2" strokeDasharray="4 6" />
+            <circle cx="80" cy="180" r="4" fill="#60a5fa" fillOpacity="0.65" />
+            <circle cx="280" cy="260" r="6" fill="#3b82f6" fillOpacity="0.85" />
+            <circle cx="480" cy="140" r="4" fill="#38bdf8" fillOpacity="0.65" />
+            <circle cx="340" cy="480" r="5" fill="#60a5fa" fillOpacity="0.55" />
+            <circle cx="120" cy="520" r="3.5" fill="#94a3b8" fillOpacity="0.45" />
+            <circle cx="520" cy="580" r="4" fill="#38bdf8" fillOpacity="0.55" />
+            <defs>
+              <linearGradient id="gate-topo" x1="80" y1="140" x2="520" y2="580" gradientUnits="userSpaceOnUse">
+                <stop stopColor="#60a5fa" stopOpacity="0.35" />
+                <stop offset="1" stopColor="#38bdf8" stopOpacity="0.08" />
+              </linearGradient>
+            </defs>
+          </svg>
           <div className="relative flex items-center gap-3.5">
             <div className="flex size-11 items-center justify-center rounded-xl border border-white/15 bg-white/95 shadow-md"><img src="/lingshu-gate-icon.svg" alt="Lingshu Gate" className="size-7" /></div>
             <div><div className="text-base font-semibold tracking-tight text-white">Lingshu Gate</div><div className="text-xs text-slate-300/80">Access Governance Console</div></div>
@@ -282,7 +297,7 @@ export function AuthGate({ children }: AuthGateProps) {
           </div>
         </section>
         <div className="relative flex flex-col items-center justify-center p-6 sm:p-10">
-          {design && <div className="absolute right-6 top-6 flex items-center gap-2">
+          {design && <div className="auth-utils absolute right-6 top-6">
             <Button type="button" variant="ghost" size="sm" onClick={() => design.setLocale(locale === "zh-CN" ? "en-US" : "zh-CN")} aria-label={locale === "zh-CN" ? "切换语言" : "Switch language"}>
               <Globe className="size-4" />{locale === "zh-CN" ? "EN" : "中文"}
             </Button>
@@ -290,7 +305,7 @@ export function AuthGate({ children }: AuthGateProps) {
               {design.theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
             </Button>
           </div>}
-          <Card className="w-full max-w-[420px] border-border/80 shadow-xl shadow-black/10">
+          <Card className="auth-card w-full max-w-[420px] border-border/85">
             <CardHeader className="space-y-1.5">
               <div className="mb-3 flex items-center gap-3 lg:hidden">
                 <div className="flex size-10 items-center justify-center rounded-xl border bg-background shadow-sm"><img src="/lingshu-gate-icon.svg" alt="Lingshu Gate" className="size-6" /></div>

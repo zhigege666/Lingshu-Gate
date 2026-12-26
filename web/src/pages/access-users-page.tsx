@@ -278,11 +278,19 @@ export function AccessUsersPage({ locale, t }: { locale: Locale; t: TFunction })
               <TableHeader><TableRow><TableHead>{c.account}</TableHead><TableHead>{t("status")}</TableHead><TableHead>{c.roles}</TableHead><TableHead>{c.registeredAt}</TableHead><TableHead>{t("actions")}</TableHead></TableRow></TableHeader>
               <TableBody>
                 {visibleUsers.length === 0 ? <TableEmptyRow colSpan={5} title={busy ? t("loadingData") : error ? t("error") : query.trim() || statusFilter !== "__all" ? t("noMatchingRecords") : c.noUsers} /> : paging.items.map((user) => (
-                  <TableRow key={user.id} className="cursor-pointer" onClick={() => edit(user)}>
-                    <TableCell><button type="button" className="text-left font-medium text-primary underline-offset-4 hover:underline focus-visible:underline" disabled={busy} onClick={event => { event.stopPropagation(); edit(user, event.currentTarget) }}>{user.display_name || user.username}</button><div className="text-xs text-muted-foreground">@{user.username}</div></TableCell>
+                  <TableRow key={user.id} className={`cursor-pointer${user.status === "pending" ? " border-l-[3px] border-l-[hsl(var(--warning))] bg-[hsl(var(--warning)/.035)]" : ""}`} onClick={() => edit(user)}>
+                    <TableCell>
+                      <div className="flex items-center gap-2.5">
+                        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-xs font-semibold text-primary" aria-hidden="true">{(user.display_name || user.username || "U").slice(0, 1).toUpperCase()}</span>
+                        <div className="min-w-0">
+                          <button type="button" className="text-left font-semibold text-foreground underline-offset-4 hover:text-primary hover:underline focus-visible:underline" disabled={busy} onClick={event => { event.stopPropagation(); edit(user, event.currentTarget) }}>{user.display_name || user.username}</button>
+                          <div className="font-mono text-xs text-muted-foreground">@{user.username}</div>
+                        </div>
+                      </div>
+                    </TableCell>
                     <TableCell><UserStatusBadge status={user.status} labels={c} /></TableCell>
                     <TableCell><div className="flex flex-wrap gap-1">{user.roles.map((role) => <Badge key={role} variant="outline">{role}</Badge>)}</div></TableCell>
-                    <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{formatDateTime(user.created_at)}</TableCell>
+                    <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">{formatDateTime(user.created_at)}</TableCell>
                     <TableCell onClick={(event) => event.stopPropagation()}>
                       <ActionMenu inline label={t("actions")}>
                         <ActionMenuItem disabled={busy} onClick={() => edit(user)}>{c.edit}</ActionMenuItem>

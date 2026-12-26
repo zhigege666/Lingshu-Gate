@@ -2,15 +2,15 @@ import * as React from "react"
 import { cn } from "@/lib/utils"
 
 export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("gate-card rounded-[var(--radius-panel)] border bg-card text-card-foreground", className)} {...props} />
+  return <div className={cn("gate-card rounded-[var(--radius-panel)] border border-border/90 bg-card text-card-foreground shadow-[var(--shadow-card)]", className)} {...props} />
 }
 
 export function CardHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("gate-card-header flex flex-col gap-[var(--space-2)] p-[var(--panel-padding)]", className)} {...props} />
+  return <div className={cn("gate-card-header flex flex-col gap-[var(--space-1)] p-[var(--panel-padding)]", className)} {...props} />
 }
 
 export function CardTitle({ className, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
-  return <h3 className={cn("text-base font-semibold tracking-tight", className)} {...props} />
+  return <h3 className={cn("text-[15px] font-semibold leading-snug tracking-tight", className)} {...props} />
 }
 
 export function CardDescription({ className, ...props }: React.HTMLAttributes<HTMLParagraphElement>) {

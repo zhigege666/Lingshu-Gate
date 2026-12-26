@@ -56,7 +56,7 @@ class ReleaseUpdateService:
         self.current_version = current_version
         self.audit = audit
 
-    def settings(self) -> dict[str, Any]:
+    def settings(self, *, include_schedule: bool = False) -> dict[str, Any]:
         row = self.database.query_one("SELECT * FROM release_update_settings WHERE id=1")
         profile_id = str(row["proxy_profile_id"]) if row and row["proxy_profile_id"] else None
         profile_version = int(row["proxy_profile_version"]) if row and row["proxy_profile_version"] else None
@@ -67,7 +67,10 @@ class ReleaseUpdateService:
                 profile = {"id": profile_id, "version": profile_version, "name": str(selected["name"]), "enabled": bool(selected["enabled"])}
             except ToolExecutionError:
                 profile = {"id": profile_id, "version": profile_version, "name": "Unavailable", "enabled": False}
-        return {"revision": int(row["revision"]) if row else 0, "proxy_profile": profile}
+        result: dict[str, Any] = {"revision": int(row["revision"]) if row else 0, "proxy_profile": profile}
+        if include_schedule:
+            result["next_check_at"] = row["next_check_at"] if row else None
+        return result
 
     def save(self, *, expected_revision: int, proxy_profile_id: str | None, proxy_profile_version: int | None, actor_id: str) -> dict[str, Any]:
         if (proxy_profile_id is None) != (proxy_profile_version is None):
@@ -128,7 +131,7 @@ class ReleaseUpdateService:
             auth = (username, password)
         return httpx2.Proxy(endpoint, auth=auth, ssl_context=ssl.create_default_context() if row["scheme"] == "https" else None)
 
-    def check(self, actor_id: str | None = None) -> dict[str, Any]:
+    def check(self, actor_id: str | None = None, *, for_update: bool = False) -> dict[str, Any]:
         try:
             proxy = self._proxy()
             route = "configured" if proxy else "direct"
@@ -156,7 +159,12 @@ class ReleaseUpdateService:
             tag = payload.get("tag_name")
             if not isinstance(tag, str) or len(tag) > 96:
                 raise ValueError("invalid release tag")
+            if payload.get("draft") or payload.get("prerelease"):
+                raise ValueError("not a stable release")
             latest = tag[1:] if tag.startswith("v") else tag
+            if for_update and (payload.get("immutable") is not True or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)):
+                raise ToolExecutionError("update_release_unverified", "Only immutable stable releases can trigger updates",
+                                         next_action="Wait for a verified stable release and check again.")
             is_newer = _is_newer(latest, self.current_version)
             self.audit.emit_event("gate.release_update.checked", source="system_settings", payload={
                 "actor_id": actor_id, "result": "update_available" if is_newer else "up_to_date",

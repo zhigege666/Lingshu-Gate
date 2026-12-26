@@ -750,3 +750,177 @@ def test_release_update_routes_require_settings_management(services):
     with patch.object(service, "check", return_value={"proxy": "direct"}) as check:
         assert client.post(url + "/check").json() == {"proxy": "direct"}
         check.assert_called_once_with("manager")
+
+
+@pytest.fixture
+def updater(services, monkeypatch):
+    from lingshu_gate.container_updates import ContainerUpdates
+    from lingshu_gate.release_updates import ReleaseUpdateService
+
+    monkeypatch.setattr("lingshu_gate.container_updates._in_container", lambda: True)
+    monkeypatch.setenv("LINGSHU_GATE_UPDATE_CONTAINER", "gate.test-1")
+    monkeypatch.setattr("lingshu_gate.container_updates.secret_file", lambda _: "synthetic-private-token")
+    return ContainerUpdates(ReleaseUpdateService(services.database, services.network, "1.0.0", services.audit))
+
+
+def test_container_update_rechecks_release_and_sends_only_the_fixed_target(updater):
+    calls = []
+
+    def reply(request):
+        calls.append(request)
+        if request.method == "GET":
+            assert request.url.host == "api.github.com"
+            assert "authorization" not in request.headers
+            payload = {"tag_name": "v1.0.1", "immutable": True, "body": _MIRROR_NOTE}
+            return httpx2.Response(200, stream=httpx2.ByteStream(json.dumps(payload).encode()))
+        assert request.method == "POST"
+        assert request.url.host == "gate-updater" and request.url.port == 8080
+        assert request.url.path == "/v1/update"
+        assert dict(request.url.params) == {"container": r"^gate\.test\-1$", "image": "exampleteam/lingshu-gate:latest", "async": "true"}
+        assert request.headers["authorization"] == "Bearer synthetic-private-token"
+        return httpx2.Response(202)
+
+    client = httpx2.Client
+    with patch("lingshu_gate.container_updates.httpx2.Client", side_effect=lambda **kw: client(
+            **kw, transport=httpx2.MockTransport(reply))) as build:
+        with pytest.raises(ToolExecutionError, match="changed"):
+            updater.apply(0, "1.0.2", "admin")
+        updater.apply(0, "1.0.1", "admin")
+        assert build.call_args.kwargs == {"trust_env": False, "follow_redirects": False, "timeout": 5}
+        with pytest.raises(ToolExecutionError, match="already requested"):
+            updater.apply(0, "1.0.1", "admin")
+    assert [req.method for req in calls] == ["GET", "GET", "POST"]
+    view = updater.view(True)
+    assert view["container_update"]["pending_version"] == "1.0.1"
+    assert "synthetic-private-token" not in repr(view)
+
+
+_MIRROR_NOTE = "Notes\n\nDocker Hub mirror: `docker.io/exampleteam/lingshu-gate:1.0.1`\n"
+_RELEASE = {"latest_version": "1.0.1", "update_available": True, "release_notes": _MIRROR_NOTE}
+
+
+@pytest.mark.parametrize("payload", [
+    {"tag_name": "v1.0.1", "immutable": True, "body": ""},
+    {"tag_name": "v1.0.1", "immutable": True, "body": _MIRROR_NOTE * 2},
+    {"tag_name": "v1.0.1", "immutable": True, "body": _MIRROR_NOTE.replace("1.0.1", "1.0.2")},
+    {"tag_name": "v1.0.1", "immutable": False},
+    {"tag_name": "v1.0.1", "immutable": True, "draft": True},
+    {"tag_name": "v1.0.1", "immutable": True, "prerelease": True},
+    {"tag_name": "v1.0.1-rc.1", "immutable": True},
+    {"tag_name": "v1.0.0", "immutable": True},
+    {"tag_name": "v0.9.9", "immutable": True},
+])
+def test_container_update_refuses_unverified_or_non_newer_releases(updater, payload):
+    def reply(request):
+        return httpx2.Response(200, stream=httpx2.ByteStream(json.dumps(payload).encode()))
+    client = httpx2.Client(transport=httpx2.MockTransport(reply))
+    with patch("lingshu_gate.release_updates.httpx2.Client", return_value=client), patch.object(updater, "_send") as send:
+        with pytest.raises(ToolExecutionError):
+            updater.apply(0, payload["tag_name"][1:], "admin")
+        send.assert_not_called()
+
+
+def test_container_update_requires_a_durable_audit_before_writing_or_sending(services, updater):
+    with patch.object(services.audit, "emit_event", side_effect=RuntimeError("audit failed")), \
+            patch.object(updater.releases, "check", return_value=_RELEASE), \
+            patch.object(updater, "_send") as send:
+        with pytest.raises(RuntimeError, match="audit failed"):
+            updater.set_automatic(0, True, "admin")
+        view = updater.view(True)
+        assert view["revision"] == 0 and not view["container_update"]["automatic"]
+        with pytest.raises(RuntimeError, match="audit failed"):
+            updater.apply(0, "1.0.1", "admin")
+        send.assert_not_called()
+
+
+def test_automatic_container_update_is_opt_in_persisted_and_cancellable(services, updater):
+    from lingshu_gate.container_updates import ContainerUpdates
+
+    service = updater.releases
+    profile = services.network.save_profile(ProfileWrite(name="Egress", endpoint="http://proxy.example.invalid:8080"), "admin")
+    service.save(expected_revision=0, proxy_profile_id=profile["id"], proxy_profile_version=profile["version"], actor_id="admin")
+    assert updater.view(True)["container_update"]["automatic"] is False
+    updater.set_automatic(1, True, "admin")
+    with pytest.raises(ToolExecutionError, match="changed"):
+        updater.set_automatic(1, False, "admin")
+    after_restart = ContainerUpdates(service)
+    settings = after_restart.view(True)
+    assert settings["revision"] == 2 and settings["proxy_profile"]["id"] == profile["id"]
+    assert settings["container_update"]["automatic"] and settings["container_update"]["next_check_at"] > 0
+    with patch.object(service, "check", return_value=_RELEASE) as check, \
+            patch.object(after_restart, "_send") as send:
+        after_restart.tick()
+        check.assert_not_called()
+        services.database.execute("UPDATE release_update_settings SET next_check_at=1")
+        after_restart.tick()
+        after_restart.tick()
+        check.assert_called_once_with(None, for_update=True)
+        send.assert_called_once_with("1.0.1", "exampleteam/lingshu-gate:latest")
+        services.database.execute("UPDATE release_update_settings SET next_check_at=1")
+
+        def cancel(*args, **kwargs):
+            after_restart.set_automatic(2, False, "admin")
+            return _RELEASE
+
+        check.side_effect = cancel
+        with pytest.raises(ToolExecutionError, match="changed"):
+            after_restart.tick()
+        assert not updater.view(True)["container_update"]["automatic"]
+        after_restart.tick()
+        send.assert_called_once()
+
+
+@pytest.mark.parametrize("name", ["", "bad,name", ".*", "^gate$", "gate/other"])
+def test_container_update_requires_a_single_host_configured_target(updater, name):
+    updater.container = name
+    with pytest.raises(ToolExecutionError, match="not configured"):
+        updater.set_automatic(0, True, "admin")
+    with pytest.raises(ToolExecutionError, match="not configured"):
+        updater.apply(0, "1.0.1", "admin")
+
+
+@pytest.mark.parametrize("status", [200, 301, 401, 429, 503, None])
+def test_container_update_never_reports_a_rejection_or_timeout_as_success(updater, status):
+    def reply(request):
+        if status is None:
+            raise httpx2.ReadTimeout("synthetic-private-token")
+        return httpx2.Response(status, text="synthetic-private-token")
+    client = httpx2.Client(transport=httpx2.MockTransport(reply))
+    with patch("lingshu_gate.container_updates.httpx2.Client", return_value=client), pytest.raises(ToolExecutionError) as exc:
+        updater._send("1.0.1", "exampleteam/lingshu-gate:latest")
+    assert exc.value.code == ("update_outcome_unknown" if status is None else "update_rejected")
+    assert "synthetic-private-token" not in repr(exc.value.to_payload())
+    assert bool(updater.view(True)["container_update"]["pending_version"]) == (status is None)
+
+
+def test_container_update_requires_same_origin_admin_session_and_confirmation(services, updater):
+    from lingshu_gate.interfaces.control_api.release_update_routes import register_release_update_routes
+
+    app = FastAPI()
+    admin = AuthPrincipal(id="admin", username="admin", role="admin", roles=("admin",), permissions=("*",))
+    actor = admin
+    auth = SimpleNamespace(enabled=True, authenticate_request=lambda request: actor)
+    controls = register_release_update_routes(app, service=updater.releases, auth=auth, access=AccessControlStore(services.database))
+    client = TestClient(app)
+    url = "/v1/system-settings/updates"
+    origin = {"origin": "http://testserver"}
+    apply = {"expected_revision": 0, "expected_version": "1.0.1", "confirmed": True}
+    auto = {"expected_revision": 0, "enabled": True, "confirmed": True}
+    for actor in (replace(admin, auth_type="token"), replace(admin, role="operator", roles=("operator",)),
+                  replace(admin, must_change_password=True)):
+        assert client.post(url + "/apply", json=apply, headers=origin).status_code == 403
+        assert client.put(url + "/automatic", json=auto, headers=origin).status_code == 403
+    actor = admin
+    for headers in ({}, {"origin": "https://other.invalid"}, {**origin, "authorization": "Bearer synthetic"}):
+        assert client.post(url + "/apply", json=apply, headers=headers).status_code == 403
+    assert client.post(url + "/apply", json={**apply, "confirmed": False}, headers=origin).status_code == 400
+    assert client.post(url + "/apply", json={**apply, "image": "other"}, headers=origin).status_code == 422
+    assert client.put(url + "/automatic", json={**auto, "confirmed": False}, headers=origin).status_code == 400
+    with patch.object(controls, "apply") as send:
+        result = client.post(url + "/apply", json=apply, headers=origin)
+        assert result.status_code == 202 and result.json() == {"target_version": "1.0.1"}
+        send.assert_called_once_with(0, "1.0.1", "admin")
+    assert client.put(url + "/automatic", json=auto, headers=origin).json()["container_update"]["automatic"]
+    controls.container = ""
+    assert not client.put(url + "/automatic", json={**auto, "expected_revision": 1, "enabled": False},
+                          headers=origin).json()["container_update"]["automatic"]

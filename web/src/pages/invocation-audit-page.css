@@ -1,5 +1,5 @@
-.audit-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-3) var(--space-6); }
+.audit-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-3) var(--space-6); padding: var(--panel-padding-compact); border: 1px solid hsl(var(--border)); border-radius: var(--radius-panel); background: hsl(var(--muted) / .55); }
 .audit-technical { border-top: 1px solid hsl(var(--border)); padding-top: var(--space-3); }
-.audit-technical > summary { cursor: pointer; font-size: 13px; }
-.audit-technical > .audit-detail-grid { padding-block: var(--space-3); }
+.audit-technical > summary { cursor: pointer; font-size: 13px; font-weight: 500; color: hsl(var(--muted-foreground)); }
+.audit-technical > .audit-detail-grid { margin-top: var(--space-3); padding-block: var(--space-3); }
 @media (max-width: 640px) { .audit-detail-grid { grid-template-columns: minmax(0, 1fr); } }

@@ -61,6 +61,7 @@ from lingshu_gate.persistence.business_credentials_migration import (
     BUSINESS_CREDENTIALS_MIGRATION_ID, apply_business_credentials_migration,
 )
 from lingshu_gate.persistence.release_updates_migration import (
+    CONTAINER_UPDATE_MIGRATION_ID, apply_container_update_migration,
     RELEASE_UPDATES_MIGRATION_ID, apply_release_updates_migration,
 )
 from lingshu_gate.persistence.node_links_migration import NODE_LINKS_MIGRATION_ID, apply_node_links_migration
@@ -148,7 +149,8 @@ class SQLiteDatabase:
              Migration(BUSINESS_CREDENTIALS_MIGRATION_ID, apply_business_credentials_migration),
              Migration(RELEASE_UPDATES_MIGRATION_ID, apply_release_updates_migration),
              Migration(NODE_LINKS_MIGRATION_ID, apply_node_links_migration),
-             Migration(SKILLS_MIGRATION_ID, apply_skills_migration)),
+             Migration(SKILLS_MIGRATION_ID, apply_skills_migration),
+             Migration(CONTAINER_UPDATE_MIGRATION_ID, apply_container_update_migration)),
         ).run()
 
     def _apply_baseline_migration(self, connection: sqlite3.Connection) -> None:

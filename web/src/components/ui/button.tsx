@@ -8,12 +8,12 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-[hsl(var(--action-primary))] text-primary-foreground hover:bg-[hsl(var(--action-primary)/.9)]",
-        secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
+        default: "bg-[hsl(var(--action-primary))] text-primary-foreground shadow-[0_1px_2px_rgb(15_23_42/0.12)] hover:bg-[hsl(var(--action-primary)/.92)] active:translate-y-px",
+        secondary: "border border-border/80 bg-secondary text-secondary-foreground hover:bg-secondary/75",
         ghost: "hover:bg-accent hover:text-accent-foreground",
-        danger: "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90",
-        destructive: "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90",
-        outline: "border border-input bg-card hover:bg-accent hover:text-accent-foreground",
+        danger: "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90 active:translate-y-px",
+        destructive: "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90 active:translate-y-px",
+        outline: "border border-input bg-card hover:border-primary/40 hover:bg-accent/70 hover:text-accent-foreground",
       },
       size: {
         default: "h-[var(--control-height)] px-[var(--button-padding-inline)] py-2",

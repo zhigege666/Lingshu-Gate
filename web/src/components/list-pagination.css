@@ -9,7 +9,7 @@
 .bounded-list-actions tbody tr:hover > td:last-child { background: color-mix(in hsl, hsl(var(--muted)) 50%, hsl(var(--card))); }
 @media (hover: hover) { .bounded-list-actions tbody tr:focus-within > td:last-child { background: hsl(var(--accent)); } }
 .list-pagination, .list-pagination > div { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
-.list-pagination { justify-content: space-between; padding: var(--space-3); font-size: 12px; color: hsl(var(--muted-foreground)); }
+.list-pagination { justify-content: space-between; padding: var(--space-3) var(--space-4); border-top: 1px solid hsl(var(--border) / .75); font-size: 12px; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; background: hsl(var(--muted) / .45); }
 
 /* Controls retain natural height; only rows shrink. The ceiling follows the
    section as it enters the viewport; short lists remain content-sized. */
